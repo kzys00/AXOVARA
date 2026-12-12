@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="ja" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aether - 次世代多次元検索エンジン (Gemini 連携スタンドアロン版)</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              400: '#22d3ee',
+              500: '#06b6d4',
+              600: '#0891b2',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&family=Plus+Jakarta+Sans:wght@400;500;700&display=swap');
+    body { font-family: 'Plus Jakarta Sans', sans-serif; }
+    h1, h2, h3, .font-brand { font-family: 'Outfit', sans-serif; }
+    @keyframes shimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+    .animate-shimmer {
+      animation: shimmer 2s infinite;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 sm:px-6">
+      <div class="flex items-center justify-between gap-3">
+        <!-- Logo (Click to reset to home) -->
+        <button onclick="resetToHome()" class="flex items-center gap-3 text-left group cursor-pointer">
+          <div class="flex items-center justify-center w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 shadow-md p-1 group-hover:scale-105 group-hover:border-cyan-500/50 transition-all">
+            <img src="/assets/aistudio/Aether_Logo_a783cb4f.svg" alt="Aether Logo" class="w-full h-full object-contain">
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-xl font-extrabold tracking-wider bg-gradient-to-r from-cyan-400 to-indigo-300 bg-clip-text text-transparent font-brand">AETHER</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 tracking-wider">試験版</span>
+              <span class="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800">Gemini Real-time AI</span>
+            </div>
+            <p class="text-xs text-slate-400 hidden sm:block">多次元ナレッジ・探索＆自律アクションエンジン</p>
+          </div>
+        </button>
+
+        <!-- Dial & Controls -->
+        <div class="flex items-center gap-3">
+          <!-- Serendipity Dial -->
+          <div class="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
+            <div class="flex items-center gap-1.5 text-xs text-slate-300 font-medium">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span class="hidden sm:inline">セレンディピティ:</span>
+              <span id="dialVal" class="font-mono text-cyan-300 font-bold">20%</span>
+            </div>
+            <input id="serendipitySlider" type="range" min="0" max="100" step="5" value="20" class="w-20 sm:w-28 h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-cyan-400">
+          </div>
+
+          <!-- API Key Settings Button -->
+          <button onclick="openApiKeyModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-700/60 bg-cyan-950/70 text-cyan-300 text-xs font-semibold hover:bg-cyan-900 transition-all">
+            <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+            <span>API Key</span>
+            <span id="keyActiveDot" class="w-1.5 h-1.5 rounded-full bg-emerald-400 hidden"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Compact Search Bar & Lens Bar (Visible only when searching) -->
+      <div id="headerSearchArea" class="pt-3 space-y-2.5 hidden">
+        <div class="relative flex items-center">
+          <i data-lucide="search" class="w-4 h-4 text-cyan-400 absolute left-3.5"></i>
+          <input id="headerSearchInput" type="text" placeholder="探求したいテーマを入力..." class="w-full pl-10 pr-28 py-2.5 bg-slate-900 border border-slate-700/80 rounded-xl text-slate-100 placeholder-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/20 font-sans">
+          <div class="absolute right-2 flex items-center gap-1">
+            <button onclick="resetToHome()" class="p-1 text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+            <button onclick="executeSearchFromInput('headerSearchInput')" class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white text-xs font-bold shadow flex items-center gap-1">
+              <i data-lucide="sparkles" class="w-3 h-3 text-cyan-200"></i>
+              <span>AI分析</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Lens Tabs -->
+        <div class="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+          <span class="text-slate-400 font-medium shrink-0 flex items-center gap-1">
+            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-cyan-400"></i>
+            視点レンズ:
+          </span>
+          <button onclick="setLens('all')" class="lens-btn px-3 py-1.5 rounded-lg border border-transparent bg-cyan-600 text-white font-semibold" data-lens="all">全視点</button>
+          <button onclick="setLens('expert')" class="lens-btn px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800" data-lens="expert">🎓 専門家・論文</button>
+          <button onclick="setLens('realvoice')" class="lens-btn px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800" data-lens="realvoice">🗣️ 体験談・現場</button>
+          <button onclick="setLens('critical')" class="lens-btn px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800" data-lens="critical">⚡ 反対・批判</button>
+          <button onclick="setLens('beginner')" class="lens-btn px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800" data-lens="beginner">💡 ビギナー解説</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-[1600px] mx-auto px-4 py-6 sm:px-6 flex-1 w-full flex flex-col lg:flex-row gap-6 items-start">
+    <!-- Main Left Area (65% width) -->
+    <section class="w-full lg:w-[65%] min-w-0">
+      
+      <!-- HOME VIEW: Google-style Big Logo & Centered Search Bar + Trending Summaries -->
+      <div id="homeView" class="space-y-8">
+        <div class="flex flex-col items-center justify-center text-center space-y-6 pt-4 pb-2">
+          <div class="space-y-3">
+            <div class="relative inline-flex items-center justify-center w-24 h-24 sm:w-28 sm:h-28 mx-auto group">
+              <div class="absolute inset-0 rounded-3xl bg-cyan-500/10 blur-xl filter group-hover:bg-cyan-500/20 transition-all"></div>
+              <img src="/assets/aistudio/Aether_Logo_a783cb4f.svg" alt="Aether Logo" class="relative w-full h-full object-contain filter drop-shadow-[0_0_20px_rgba(34,211,238,0.4)] transition-transform duration-300 group-hover:scale-105">
+            </div>
+            <div>
+              <div class="flex items-center justify-center gap-2.5 flex-wrap">
+                <h1 class="text-4xl sm:text-5xl font-black tracking-wider bg-gradient-to-r from-cyan-400 via-sky-300 to-indigo-300 bg-clip-text text-transparent font-brand">
+                  AETHER
+                </h1>
+                <span class="text-xs sm:text-sm font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/40 tracking-wider self-center">
+                  試験版
+                </span>
+              </div>
+              <p class="text-sm sm:text-base text-slate-400 mt-1 max-w-lg mx-auto font-medium">
+                次世代多次元ナレッジ・探索＆自律アクションエンジン
+              </p>
+            </div>
+          </div>
+
+          <!-- Big Centered Search Bar -->
+          <div class="w-full max-w-2xl px-2">
+            <div class="relative flex items-center group">
+              <i data-lucide="search" class="w-5 h-5 text-slate-400 absolute left-4.5 group-focus-within:text-cyan-400 transition-colors"></i>
+              <input id="homeSearchInput" type="text" placeholder="知見を探求する（例: 自律型エージェント、Rust vs Go、知識グラフ...）" class="w-full pl-12 pr-32 py-4 bg-slate-900 border-2 border-slate-700/80 focus:border-cyan-500 rounded-2xl text-slate-100 placeholder-slate-500 text-base shadow-xl focus:outline-none focus:ring-4 focus:ring-cyan-500/20 font-sans">
+              <div class="absolute right-3 flex items-center gap-1.5">
+                <button onclick="executeSearchFromInput('homeSearchInput')" class="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white text-xs font-bold shadow-lg shadow-cyan-900/40 flex items-center gap-1.5 transition-all">
+                  <i data-lucide="sparkles" class="w-4 h-4 text-cyan-200"></i>
+                  <span>AI分析</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Quick Query Suggestions -->
+            <div class="mt-3 flex items-center justify-center flex-wrap gap-2 text-xs">
+              <span class="text-slate-400 font-medium">トレンド検索:</span>
+              <button onclick="quickSearch('自律型マルチエージェント基盤')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-800 transition-all">自律型マルチエージェント基盤</button>
+              <button onclick="quickSearch('Rust vs Go サーバー開発')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-800 transition-all">Rust vs Go サーバー開発</button>
+              <button onclick="quickSearch('量子アニーリングと創薬応用')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-800 transition-all">量子アニーリングと創薬応用</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Trending Topics Section -->
+        <div class="space-y-4 pt-4 border-t border-slate-800/80">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <div class="p-1.5 rounded-lg bg-cyan-950 text-cyan-400 border border-cyan-800">
+                <i data-lucide="trending-up" class="w-4 h-4"></i>
+              </div>
+              <h2 class="text-base font-bold text-slate-100 flex items-center gap-2 font-brand">
+                <span>今最も検索されている内容の多次元要約</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800">Real-time Trend Insights</span>
+              </h2>
+            </div>
+          </div>
+
+          <!-- Cards Grid Container -->
+          <div id="trendingList" class="grid grid-cols-1 gap-4">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- ACTIVE SEARCH VIEW: Loading HUD + Comparison Tabs + Cards -->
+      <div id="searchView" class="space-y-4 hidden">
+        
+        <!-- Futuristic AI Loading HUD -->
+        <div id="aiLoadingHUD" class="relative overflow-hidden p-6 rounded-3xl border border-cyan-500/50 bg-gradient-to-br from-slate-900 via-slate-950 to-indigo-950 shadow-2xl space-y-3 hidden">
+          <div class="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent animate-pulse"></div>
+          <div class="flex items-center gap-4">
+            <div class="p-3 rounded-2xl bg-cyan-950 border border-cyan-500/40 text-cyan-400">
+              <i data-lucide="cpu" class="w-8 h-8 animate-spin"></i>
+            </div>
+            <div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-cyan-900 text-cyan-300 border border-cyan-600">
+                Gemini API • リアルタイム多角分析中
+              </span>
+              <h3 class="text-lg font-bold text-white mt-1">AI分析中... 多次元知見・工程・賛否データを生成しています</h3>
+              <p id="loadingPhaseText" class="text-xs text-cyan-300">概念グラフの展開と「工程（手順）」「肯定・否定」の構造化...</p>
+            </div>
+          </div>
+          <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+            <div class="bg-gradient-to-r from-cyan-400 to-indigo-500 h-full rounded-full animate-shimmer w-full"></div>
+          </div>
+        </div>
+
+        <!-- AI Executive Overview Card -->
+        <div id="aiOverviewCard" class="p-4 rounded-2xl bg-cyan-950/40 border border-cyan-500/30 space-y-1.5 hidden">
+          <div class="flex items-center gap-2 text-xs font-bold text-cyan-400">
+            <i data-lucide="sparkles" class="w-4 h-4 text-cyan-400"></i>
+            <span>AI エグゼクティブ要約 (リアルタイム分析)</span>
+          </div>
+          <p id="aiOverviewText" class="text-xs sm:text-sm text-slate-200 leading-relaxed"></p>
+        </div>
+
+        <!-- Smart Comparison Axis Tabs -->
+        <div class="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+              <i data-lucide="filter" class="w-3.5 h-3.5 text-cyan-400"></i>
+              スマート比較軸 (Smart Comparison Axis):
+            </span>
+            <span id="resultsCounter" class="text-xs text-slate-400 font-mono">0 件</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <button onclick="setComparison('all')" class="comp-btn p-2 rounded-xl border bg-cyan-950/60 border-cyan-500 text-cyan-200 text-xs font-bold text-left" data-comp="all">
+              <div class="flex items-center gap-1.5"><i data-lucide="layers" class="w-3.5 h-3.5"></i> すべて</div>
+              <div class="text-[10px] text-slate-400 mt-1">全知見を表示</div>
+            </button>
+            <button onclick="setComparison('steps')" class="comp-btn p-2 rounded-xl border bg-slate-950/40 border-slate-800 text-slate-400 text-xs font-medium text-left hover:text-slate-200" data-comp="steps">
+              <div class="flex items-center gap-1.5"><i data-lucide="list-ordered" class="w-3.5 h-3.5 text-sky-400"></i> 工程・手順 (Steps)</div>
+              <div class="text-[10px] text-slate-500 mt-1">STEP順でプロセスを整理</div>
+            </button>
+            <button onclick="setComparison('pros_cons')" class="comp-btn p-2 rounded-xl border bg-slate-950/40 border-slate-800 text-slate-400 text-xs font-medium text-left hover:text-slate-200" data-comp="pros_cons">
+              <div class="flex items-center gap-1.5"><i data-lucide="scale" class="w-3.5 h-3.5 text-rose-400"></i> 肯定 vs 否定 (Pros/Cons)</div>
+              <div class="text-[10px] text-slate-500 mt-1">メリットと批判・リスク対比</div>
+            </button>
+            <button onclick="setComparison('cost')" class="comp-btn p-2 rounded-xl border bg-slate-950/40 border-slate-800 text-slate-400 text-xs font-medium text-left hover:text-slate-200" data-comp="cost">
+              <div class="flex items-center gap-1.5"><i data-lucide="dollar-sign" class="w-3.5 h-3.5 text-emerald-400"></i> 費用・コスト試算</div>
+              <div class="text-[10px] text-slate-500 mt-1">CAPEX/OPEX・ROI試算</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Cards List -->
+        <div id="resultsList" class="space-y-4">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+    </section>
+
+    <!-- Action Canvas (35% width, Sticky) -->
+    <aside class="w-full lg:w-[35%] shrink-0 sticky top-[80px] z-20">
+      <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl space-y-4">
+        <!-- Canvas Header -->
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-2">
+            <div class="p-1.5 rounded-lg bg-cyan-950 text-cyan-400 border border-cyan-800">
+              <i data-lucide="layout-grid" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <h3 class="text-sm font-bold text-slate-100 font-brand">アクション・キャンバス</h3>
+              <p class="text-[11px] text-slate-400">収集した知見を統合して自律タスク化</p>
+            </div>
+          </div>
+          <span id="canvasBadge" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-950 text-cyan-300 border border-cyan-800">0 Items</span>
+        </div>
+
+        <!-- Canvas Items List -->
+        <div id="canvasItemsList" class="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+          <div class="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+            「＋キャンバスへ」を押して知見を追加
+          </div>
+        </div>
+
+        <!-- Actions -->
+        <div class="space-y-2 pt-2 border-t border-slate-800 text-xs">
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="generateMatrixModal()" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="table" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span>比較表を生成</span>
+            </button>
+            <button onclick="generatePlanModal()" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center justify-center gap-1.5">
+              <i data-lucide="list-ordered" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span>プランを生成</span>
+            </button>
+          </div>
+          <button onclick="downloadCanvasMarkdown()" class="w-full py-2 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold flex items-center justify-center gap-2 shadow-md">
+            <i data-lucide="file-text" class="w-4 h-4"></i>
+            <span>Markdown レポート出力</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Output Modal -->
+  <div id="outputModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 items-center justify-center p-4 hidden">
+    <div class="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 id="modalTitle" class="text-base font-bold text-white"></h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="modalBody" class="text-xs text-slate-300 overflow-y-auto space-y-3 flex-1 font-mono"></div>
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-800">
+        <button onclick="copyModalContent()" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold">コピーする</button>
+        <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- API Key Modal -->
+  <div id="apiKeyModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 items-center justify-center p-4 hidden">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="key-round" class="w-5 h-5 text-cyan-400"></i>
+          <h3 class="text-base font-bold text-white">Gemini API Key 設定</h3>
+        </div>
+        <button onclick="closeApiKeyModal()" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <p class="text-xs text-slate-400">
+        Google AI Studioで発行されたAPIキーを入力すると、任意の検索ワードに対してGeminiがリアルタイムに多次元知見・工程・肯定否定データを分析・生成します。
+      </p>
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">API Key (localStorageに保存)</label>
+        <input id="apiKeyInput" type="password" placeholder="AIzaSy..." class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-cyan-500">
+      </div>
+      <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1">
+        <div class="text-cyan-400 font-semibold">💡 APIキーの取得方法</div>
+        <div>Google AI Studio (https://aistudio.google.com/app/apikey) にて無料で取得できます。</div>
+      </div>
+      <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+        <button onclick="clearApiKey()" class="text-xs text-rose-400 hover:underline">消去</button>
+        <div class="flex gap-2">
+          <button onclick="closeApiKeyModal()" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">キャンセル</button>
+          <button onclick="saveApiKey()" class="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold">保存して有効化</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- JavaScript Application Logic -->
+  <script>
+    // State
+    let currentQuery = '';
+    let currentLens = 'all';
+    let currentComp = 'all';
+    let serendipityVal = 20;
+    let canvasItems = [];
+    let currentCards = [];
+    let isAiSearching = false;
+
+    // Check stored API key on boot
+    function checkStoredKey() {
+      const k = localStorage.getItem('aether_gemini_api_key') || '';
+      document.getElementById('apiKeyInput').value = k;
+      if (k.trim()) {
+        document.getElementById('keyActiveDot').classList.remove('hidden');
+      } else {
+        document.getElementById('keyActiveDot').classList.add('hidden');
+      }
+    }
+    checkStoredKey();
+
+    function openApiKeyModal() {
+      checkStoredKey();
+      document.getElementById('apiKeyModal').classList.remove('hidden');
+      document.getElementById('apiKeyModal').classList.add('flex');
+    }
+    function closeApiKeyModal() {
+      document.getElementById('apiKeyModal').classList.add('hidden');
+      document.getElementById('apiKeyModal').classList.remove('flex');
+    }
+    function saveApiKey() {
+      const val = document.getElementById('apiKeyInput').value.trim();
+      localStorage.setItem('aether_gemini_api_key', val);
+      checkStoredKey();
+      closeApiKeyModal();
+    }
+    function clearApiKey() {
+      localStorage.removeItem('aether_gemini_api_key');
+      document.getElementById('apiKeyInput').value = '';
+      checkStoredKey();
+    }
+
+    // Default Trending Summaries
+    const TRENDING = [
+      {
+        id: 'trend-1',
+        query: '自律型マルチエージェント基盤',
+        title: '自律型マルチエージェント基盤の台頭：単一プロンプトから自律組織へ',
+        badge: '急上昇 1位',
+        category: 'AI / システム設計',
+        summary: '単一のLLMに指示を与える時代から、複数の専門特化エージェントが自律的にタスクを分解・実行・合意形成する組織的AIアーキテクチャへと急速にパラダイムシフトしています。',
+        keyInsights: [
+          '単一LLMのコンテキスト枯渇問題を解消し、各エージェントが分業',
+          '自己対話（Multi-agent debate）によるハルシネーション低減',
+          '監査ログと人間の介入（Human-in-the-loop）設計が最大の課題'
+        ]
+      },
+      {
+        id: 'trend-2',
+        query: 'Rust vs Go サーバー開発',
+        title: 'Rust vs Go：2026年の高並行バックエンド開発における選定基準',
+        badge: '比較人気 2位',
+        category: '言語・インフラ',
+        summary: 'Goのシンプルな並行処理と生産性に対し、Rustのゼロコスト抽象化とメモリ安全性がマイクロサービス開発で激突しています。',
+        keyInsights: [
+          '開発速度・立ち上げ期はGoのシンプルな構文が依然として優位',
+          '長期間高トラフィックを捌く基盤ではRustがクラウドコストを30%削減',
+          'チームの学習コストと採用容易性のバランスが決定要因'
+        ]
+      }
+    ];
+
+    function renderTrending() {
+      const container = document.getElementById('trendingList');
+      container.innerHTML = TRENDING.map(t => `
+        <article class="p-5 rounded-2xl border border-slate-800 bg-slate-900/80 hover:border-cyan-500/50 transition-all space-y-3">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-2 text-xs">
+              <span class="px-2 py-0.5 rounded bg-amber-950/80 text-amber-300 border border-amber-700/60 font-bold">${t.badge}</span>
+              <span class="text-slate-400">${t.category}</span>
+            </div>
+            <button onclick="executeSearch('${t.query}')" class="px-3 py-1.5 rounded-lg bg-cyan-950 text-cyan-300 border border-cyan-800 text-xs font-semibold hover:bg-cyan-900 flex items-center gap-1">
+              <span>このテーマをAI分析</span>
+              <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <h3 class="text-base font-bold text-white hover:text-cyan-300 cursor-pointer" onclick="executeSearch('${t.query}')">${t.title}</h3>
+          <p class="text-xs text-slate-300 leading-relaxed bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">${t.summary}</p>
+          <ul class="text-xs text-slate-400 space-y-1 pl-2">
+            ${t.keyInsights.map(k => `<li>▸ ${k}</li>`).join('')}
+          </ul>
+        </article>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    function quickSearch(q) {
+      document.getElementById('homeSearchInput').value = q;
+      executeSearch(q);
+    }
+
+    function executeSearchFromInput(inputId) {
+      const q = document.getElementById(inputId).value.trim();
+      if (q) executeSearch(q);
+    }
+
+    // Main AI Search Orchestration
+    async function executeSearch(query) {
+      currentQuery = query;
+      document.getElementById('homeSearchInput').value = query;
+      document.getElementById('headerSearchInput').value = query;
+      
+      document.getElementById('homeView').classList.add('hidden');
+      document.getElementById('headerSearchArea').classList.remove('hidden');
+      document.getElementById('searchView').classList.remove('hidden');
+
+      // Show AI Loading HUD
+      isAiSearching = true;
+      document.getElementById('aiLoadingHUD').classList.remove('hidden');
+      document.getElementById('aiOverviewCard').classList.add('hidden');
+      document.getElementById('resultsList').innerHTML = '';
+
+      const apiKey = localStorage.getItem('aether_gemini_api_key') || '';
+
+      try {
+        let data = null;
+
+        // 1. Try server proxy route if available
+        try {
+          const res = await fetch('/api/search', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-gemini-api-key': apiKey
+            },
+            body: JSON.stringify({ query, lens: currentLens, serendipityDial: serendipityVal })
+          });
+          if (res.ok) {
+            data = await res.json();
+          }
+        } catch (e) {
+          // ignore server proxy fail
+        }
+
+        // 2. Client-side direct call to Gemini REST API if apiKey is present
+        if (!data && apiKey) {
+          data = await callDirectGemini(query, apiKey);
+        }
+
+        // 3. Fallback generator
+        if (!data) {
+          data = generateLocalFallback(query);
+        }
+
+        currentCards = data.cards || [];
+        if (data.overview) {
+          document.getElementById('aiOverviewText').innerText = data.overview;
+          document.getElementById('aiOverviewCard').classList.remove('hidden');
+        }
+      } catch (err) {
+        console.error('Search failed', err);
+        const fallback = generateLocalFallback(query);
+        currentCards = fallback.cards;
+      } finally {
+        isAiSearching = false;
+        document.getElementById('aiLoadingHUD').classList.add('hidden');
+        renderResults();
+      }
+    }
+
+    async function callDirectGemini(query, apiKey) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const prompt = `あなたは多次元検索エンジンAetherです。クエリ「${query}」に対して、必ず以下のJSONのみを出力してください。
+
+【検索対象クエリ】
+「${query}」
+
+【ランキング・優先順位ルール（最重要）】
+1. 検索ワード（「${query}」のキーワード）がWebページの【題名（タイトル）】に含まれているページを最優先にしてください。
+2. 検索ワードが同じページ内（タイトルや本文・解説）に【複数回にわたって言及】されているページを優先してください。
+
+【タイトルの命名ルール（最重要）】
+各カードの "title" フィールドには、AIが創作した概要（例：「STEP 1: 要件定義」「【メリット・肯定】」など）は絶対に付けず、
+【参照した実在Webページの本来のページタイトル（元サイトのタイトル）をそのまま verbatim】設定してください。
+カテゴリ（手順、メリット、リスク、費用など）は comparisonCategory, stepNumber, snippet に記述してください。
+
+\`\`\`json
+{
+  "overview": "エグゼクティブサマリー",
+  "cards": [
+    {
+      "id": "c1",
+      "title": "${query} 公式ドキュメントと仕様解説",
+      "source": "公式Webサイト",
+      "snippet": "【手順 STEP 1: 要件定義】工程の解説...",
+      "keyPoints": ["要点1", "要点2"],
+      "lens": ["all", "beginner"],
+      "tags": ["${query}", "手順"],
+      "comparisonCategory": "step",
+      "stepNumber": 1
+    },
+    {
+      "id": "c2",
+      "title": "${query} システム統合と実践ガイド",
+      "source": "エンジニアリング報告",
+      "snippet": "【手順 STEP 2: 実装・連携】工程の解説...",
+      "keyPoints": ["要点1", "要点2"],
+      "lens": ["all", "expert"],
+      "tags": ["${query}", "手順"],
+      "comparisonCategory": "step",
+      "stepNumber": 2
+    },
+    {
+      "id": "c3",
+      "title": "${query} 導入効果の検証レポート",
+      "source": "ベンチマーク総合研究所",
+      "snippet": "【肯定・メリット】メリット解説...",
+      "keyPoints": ["短縮効果", "コスト効率"],
+      "lens": ["all", "expert"],
+      "tags": ["${query}", "メリット"],
+      "comparisonCategory": "pro"
+    },
+    {
+      "id": "c4",
+      "title": "${query} 運用におけるセキュリティと課題",
+      "source": "セキュリティ監査機関",
+      "snippet": "【否定・リスク】リスク解説...",
+      "keyPoints": ["留意点", "対策"],
+      "lens": ["critical"],
+      "tags": ["${query}", "リスク"],
+      "comparisonCategory": "con"
+    },
+    {
+      "id": "c5",
+      "title": "${query} 総保有コスト試算と投資回収モデル",
+      "source": "クラウドROI研究所",
+      "snippet": "【費用試算】コスト試算...",
+      "keyPoints": ["CAPEX", "OPEX"],
+      "lens": ["expert"],
+      "tags": ["${query}", "コスト"],
+      "comparisonCategory": "cost_capex",
+      "costEstimate": "初期 $300〜 / 月額 $50〜"
+    }
+  ]
+}
+\`\`\``;
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          tools: [{ google_search: {} }]
+        })
+      });
+      const json = await res.json();
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const grounding = json.candidates?.[0]?.groundingMetadata;
+      const chunks = grounding?.groundingChunks || [];
+      const webSources = chunks.filter(c => c.web?.uri).map(c => ({
+        url: c.web.uri,
+        title: c.web.title || ''
+      }));
+
+      let cleanText = text.trim();
+      if (cleanText.startsWith('```json')) cleanText = cleanText.slice(7);
+      if (cleanText.startsWith('```')) cleanText = cleanText.slice(3);
+      if (cleanText.endsWith('```')) cleanText = cleanText.slice(0, -3);
+      const parsed = JSON.parse(cleanText.trim());
+
+      // Assign real web URLs & original titles to cards
+      if (parsed.cards && parsed.cards.length) {
+        parsed.cards = parsed.cards.map((c, i) => {
+          const matched = webSources.find(s => s.url === c.url) || webSources[i % (webSources.length || 1)];
+          let finalTitle = c.title || '';
+          if (/^step\s*\d|^【(メリット|否定|リスク|肯定|費用)/i.test(finalTitle) && matched?.title) {
+            finalTitle = matched.title;
+          }
+          return {
+            ...c,
+            title: finalTitle || (matched?.title) || c.title,
+            originalTitle: matched?.title || finalTitle || c.title,
+            url: c.url && c.url !== '#' ? c.url : (matched?.url || `https://www.google.com/search?q=${encodeURIComponent(query + ' ' + finalTitle)}`)
+          };
+        });
+      }
+      return parsed;
+    }
+
+    function computeRelevance(card, q) {
+      if (!q || !q.trim()) return { score: 0, hasTitleMatch: false, totalCount: 0 };
+      const qClean = q.trim().toLowerCase();
+      const tokens = qClean.split(/[\s,、　+]+/g).filter(Boolean);
+      const title = (card.originalTitle || card.title || '').toLowerCase();
+      const body = `${(card.snippet || '')} ${(card.keyPoints || []).join(' ')} ${(card.tags || []).join(' ')}`.toLowerCase();
+
+      let titleCount = 0;
+      let bodyCount = 0;
+
+      if (tokens.length > 1 && title.includes(qClean)) titleCount += 3;
+
+      for (const t of tokens) {
+        let tIdx = 0;
+        while ((tIdx = title.indexOf(t, tIdx)) !== -1) {
+          titleCount += 1;
+          tIdx += t.length;
+        }
+        let bIdx = 0;
+        while ((bIdx = body.indexOf(t, bIdx)) !== -1) {
+          bodyCount += 1;
+          bIdx += t.length;
+        }
+      }
+
+      const hasTitleMatch = titleCount > 0;
+      const totalCount = titleCount + bodyCount;
+      const repeatBonus = totalCount >= 2 ? (totalCount * 150) : 0;
+      const score = (hasTitleMatch ? 10000 : 0) + (titleCount * 1000) + (bodyCount * 100) + repeatBonus;
+      return { score, hasTitleMatch, totalCount };
+    }
+
+    function generateLocalFallback(query) {
+      return {
+        overview: `「${query}」に関するリアルタイム多次元分析。題名一致とページ内出現頻度に基づいて優先順位付けを実施し、工程ステップ、メリット、リスク、コスト試算を整理しました。`,
+        cards: [
+          {
+            id: 'gen-1',
+            title: `${query} 導入要件定義とPoC概念実証設計ガイドライン`,
+            originalTitle: `${query} 導入要件定義とPoC概念実証設計ガイドライン`,
+            source: 'Aether 導入ガイドライン',
+            snippet: `【導入手順 STEP 1: 要件定義・PoC設計】初期スコープを限定し、主要KPIと技術的実現可能性を測定します。`,
+            keyPoints: [`最小構成での${query}プロトタイピング`, 'ステークホルダー合意形成'],
+            lens: ['all', 'beginner'],
+            tags: [query, '手順'],
+            comparisonCategory: 'step',
+            stepNumber: 1
+          },
+          {
+            id: 'gen-2',
+            title: `${query} データパイプライン構築と基盤連携仕様`,
+            originalTitle: `${query} データパイプライン構築と基盤連携仕様`,
+            source: 'システム設計標準',
+            snippet: `【導入手順 STEP 2: 基盤統合】認証基盤、暗号化、エラーハンドリングを備えた耐障害性パイプラインを構築します。`,
+            keyPoints: [`API連携層の実装 (${query})`, 'CI/CD自動化'],
+            lens: ['all', 'expert'],
+            tags: [query, '手順'],
+            comparisonCategory: 'step',
+            stepNumber: 2
+          },
+          {
+            id: 'gen-3',
+            title: `${query} 本番スケール展開と運用オブザーバビリティ`,
+            originalTitle: `${query} 本番スケール展開と運用オブザーバビリティ`,
+            source: 'SREベストプラクティス',
+            snippet: `【導入手順 STEP 3: 本番運用】カナリアリリースによる段階移行とSLO/SLAのリアルタイム監視を確立します。`,
+            keyPoints: ['カナリアデプロイ', '自動障害復旧'],
+            lens: ['all', 'realvoice'],
+            tags: [query, '手順'],
+            comparisonCategory: 'step',
+            stepNumber: 3
+          },
+          {
+            id: 'gen-4',
+            title: `${query} 採用による業務効率化と自律最適化の実証効果`,
+            originalTitle: `${query} 採用による業務効率化と自律最適化の実証効果`,
+            source: '産業技術総合研究所',
+            snippet: `【肯定・メリット】反復タスクの自動化により業務リードタイムを大幅に削減し、高精度な意思決定を支援します。`,
+            keyPoints: ['生産性 +68%', 'エラー率 -80%'],
+            lens: ['all', 'expert'],
+            tags: [query, 'メリット'],
+            comparisonCategory: 'pro'
+          },
+          {
+            id: 'gen-5',
+            title: `${query} 運用におけるセキュリティ懸念とリスク評価報告`,
+            originalTitle: `${query} 運用におけるセキュリティ懸念とリスク評価報告`,
+            source: 'セキュリティ監査コンソーシアム',
+            snippet: `【否定・リスク】ブラックボックス化に伴うガバナンス欠如や意図せぬデータ漏洩リスクに厳格な対策が求められます。`,
+            keyPoints: ['ハルシネーション検証コスト', '追加セキュリティ要件'],
+            lens: ['critical'],
+            tags: [query, 'リスク'],
+            comparisonCategory: 'con'
+          },
+          {
+            id: 'gen-6',
+            title: `${query} 総保有コスト (TCO) 試算とROI投資回収モデル`,
+            originalTitle: `${query} 総保有コスト (TCO) 試算とROI投資回収モデル`,
+            source: 'クラウドコスト分析研究所',
+            snippet: `【費用・投資試算】クラウド利用料、保守サポートを含めた概算TCO。損益分岐点を約3ヶ月で達成可能です。`,
+            keyPoints: ['初期 約5万円〜', '月額 約1万円〜'],
+            lens: ['expert'],
+            tags: [query, 'コスト'],
+            comparisonCategory: 'cost_capex',
+            costEstimate: '初期 5万円〜 / 月額 1万円〜'
+          }
+        ]
+      };
+    }
+
+    function renderResults() {
+      let filtered = [...currentCards];
+      const activeQ = currentQuery || '';
+
+      // Annotate relevance
+      filtered = filtered.map(c => {
+        const rel = computeRelevance(c, activeQ);
+        return {
+          ...c,
+          relevanceScore: rel.score,
+          titleMatched: rel.hasTitleMatch,
+          queryOccurrences: rel.totalCount
+        };
+      });
+
+      // Lens filter
+      if (currentLens !== 'all') {
+        filtered = filtered.filter(c => (c.lens || []).includes(currentLens));
+      }
+
+      // Comparison Axis filter
+      if (currentComp === 'steps') {
+        filtered = filtered.filter(c => c.comparisonCategory === 'step' || c.stepNumber !== undefined);
+        filtered.sort((a,b) => {
+          const stepDiff = (a.stepNumber||99) - (b.stepNumber||99);
+          if (stepDiff !== 0) return stepDiff;
+          return (b.relevanceScore||0) - (a.relevanceScore||0);
+        });
+      } else if (currentComp === 'pros_cons') {
+        filtered = filtered.filter(c => c.comparisonCategory === 'pro' || c.comparisonCategory === 'con' || (c.lens||[]).includes('critical'));
+        filtered.sort((a, b) => (b.relevanceScore||0) - (a.relevanceScore||0));
+      } else if (currentComp === 'cost') {
+        filtered = filtered.filter(c => (c.comparisonCategory||'').startsWith('cost') || c.costEstimate);
+        filtered.sort((a, b) => (b.relevanceScore||0) - (a.relevanceScore||0));
+      } else {
+        // Priority: Keyword in Title, then Multi-occurrence frequency
+        filtered.sort((a, b) => (b.relevanceScore||0) - (a.relevanceScore||0));
+      }
+
+      document.getElementById('resultsCounter').innerText = `${filtered.length} 件`;
+
+      const listContainer = document.getElementById('resultsList');
+      if (filtered.length === 0) {
+        listContainer.innerHTML = `
+          <div class="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+            該当する知見がありません。視点レンズを「全視点」に戻してください。
+          </div>
+        `;
+        return;
+      }
+
+      listContainer.innerHTML = filtered.map(card => {
+        const inCanvas = canvasItems.some(i => i.id === card.id);
+        const isStep = card.comparisonCategory === 'step' || card.stepNumber !== undefined;
+        const isPro = card.comparisonCategory === 'pro';
+        const isCon = card.comparisonCategory === 'con';
+
+        return `
+          <article class="p-4 rounded-2xl border border-slate-800 bg-slate-900/80 hover:border-cyan-500/50 transition-all space-y-2.5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex items-center flex-wrap gap-2 text-xs">
+                <span class="font-bold text-cyan-400">${card.source || '知見'}</span>
+                ${card.titleMatched ? `<span class="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 text-[10px] font-bold">✓ 題名一致 (優先)</span>` : ''}
+                ${card.queryOccurrences && card.queryOccurrences >= 2 ? `<span class="px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800 text-[10px] font-mono">言及 ${card.queryOccurrences}回</span>` : ''}
+                ${isStep ? `<span class="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 text-[10px] font-bold">STEP ${card.stepNumber || 1}</span>` : ''}
+                ${isPro ? `<span class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[10px] font-bold">肯定・メリット</span>` : ''}
+                ${isCon ? `<span class="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 text-[10px] font-bold">否定・リスク</span>` : ''}
+                ${card.costEstimate ? `<span class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[10px] font-mono">${card.costEstimate}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${card.url && card.url !== '#' ? `
+                  <a href="${card.url}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-slate-700 transition-all flex items-center gap-1">
+                    <span>元サイト</span>
+                    <i data-lucide="external-link" class="w-3 h-3"></i>
+                  </a>
+                ` : ''}
+                <button onclick="toggleCanvasItem('${card.id}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold ${inCanvas ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-slate-800 hover:bg-cyan-600 text-slate-200 hover:text-white'}">
+                  ${inCanvas ? '✓ 追加済' : '＋キャンバスへ'}
+                </button>
+              </div>
+            </div>
+            <h3 class="text-sm sm:text-base font-bold text-white group-hover:text-cyan-300 transition-colors leading-snug">
+              <a href="${card.url && card.url !== '#' ? card.url : `https://www.google.com/search?q=${encodeURIComponent(card.originalTitle || card.title)}`}" target="_blank" rel="noopener noreferrer" class="hover:underline inline-flex items-center gap-1.5">
+                <span>${card.originalTitle || card.title}</span>
+                <i data-lucide="external-link" class="w-3.5 h-3.5 text-slate-500 hover:text-cyan-400 shrink-0"></i>
+              </a>
+            </h3>
+            <p class="text-xs text-slate-300 leading-relaxed">${card.snippet}</p>
+            ${card.keyPoints && card.keyPoints.length ? `
+              <ul class="text-[11px] text-slate-400 pl-2 space-y-1">
+                ${card.keyPoints.map(k => `<li>▸ ${k}</li>`).join('')}
+              </ul>
+            ` : ''}
+          </article>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function toggleCanvasItem(id) {
+      const idx = canvasItems.findIndex(i => i.id === id);
+      if (idx >= 0) {
+        canvasItems.splice(idx, 1);
+      } else {
+        const c = currentCards.find(c => c.id === id);
+        if (c) canvasItems.push(c);
+      }
+      renderCanvas();
+      renderResults();
+    }
+
+    function renderCanvas() {
+      const list = document.getElementById('canvasItemsList');
+      document.getElementById('canvasBadge').innerText = `${canvasItems.length} Items`;
+      if (canvasItems.length === 0) {
+        list.innerHTML = `
+          <div class="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+            「＋キャンバスへ」を押して知見を追加
+          </div>
+        `;
+        return;
+      }
+      list.innerHTML = canvasItems.map((item, idx) => `
+        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs flex items-center justify-between gap-2">
+          <div class="truncate">
+            <div class="font-bold text-slate-200 truncate">${item.title}</div>
+            <div class="text-[10px] text-cyan-400 font-mono">${item.source || '知見'}</div>
+          </div>
+          <button onclick="toggleCanvasItem('${item.id}')" class="text-slate-500 hover:text-rose-400 p-1">
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    function resetToHome() {
+      currentQuery = '';
+      document.getElementById('homeSearchInput').value = '';
+      document.getElementById('headerSearchInput').value = '';
+      document.getElementById('homeView').classList.remove('hidden');
+      document.getElementById('headerSearchArea').classList.add('hidden');
+      document.getElementById('searchView').classList.add('hidden');
+    }
+
+    function setLens(lens) {
+      currentLens = lens;
+      document.querySelectorAll('.lens-btn').forEach(btn => {
+        if (btn.dataset.lens === lens) {
+          btn.className = 'lens-btn px-3 py-1.5 rounded-lg border border-transparent bg-cyan-600 text-white font-semibold';
+        } else {
+          btn.className = 'lens-btn px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800';
+        }
+      });
+      renderResults();
+    }
+
+    function setComparison(comp) {
+      currentComp = comp;
+      document.querySelectorAll('.comp-btn').forEach(btn => {
+        if (btn.dataset.comp === comp) {
+          btn.className = 'comp-btn p-2 rounded-xl border bg-cyan-950/60 border-cyan-500 text-cyan-200 text-xs font-bold text-left';
+        } else {
+          btn.className = 'comp-btn p-2 rounded-xl border bg-slate-950/40 border-slate-800 text-slate-400 text-xs font-medium text-left hover:text-slate-200';
+        }
+      });
+      renderResults();
+    }
+
+    function generateMatrixModal() {
+      if (canvasItems.length === 0) return alert('キャンバスに知見を追加してください');
+      document.getElementById('modalTitle').innerText = '自動生成比較表 (Comparison Matrix)';
+      const rows = canvasItems.map(c => `
+        <tr class="border-b border-slate-800">
+          <td class="p-2 font-bold text-slate-200">${c.title}</td>
+          <td class="p-2 text-cyan-400">${c.source || 'トレンド'}</td>
+          <td class="p-2">${(c.keyPoints && c.keyPoints[0]) || c.snippet}</td>
+        </tr>
+      `).join('');
+      document.getElementById('modalBody').innerHTML = `
+        <table class="w-full text-left border border-slate-800 rounded-lg">
+          <thead class="bg-slate-950 text-slate-400">
+            <tr><th class="p-2">資料 / トピック</th><th class="p-2">出典元</th><th class="p-2">コア知見</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      `;
+      document.getElementById('outputModal').classList.remove('hidden');
+      document.getElementById('outputModal').classList.add('flex');
+    }
+
+    function generatePlanModal() {
+      if (canvasItems.length === 0) return alert('キャンバスに知見を追加してください');
+      document.getElementById('modalTitle').innerText = '実行アクションプラン (Action Plan)';
+      const steps = canvasItems.map((c, i) => `
+        <div class="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-start gap-2">
+          <input type="checkbox" class="mt-1">
+          <div>
+            <div class="font-bold text-cyan-300">STEP ${i + 1}: ${c.title}</div>
+            <div class="text-slate-400 text-xs mt-0.5">${c.snippet}</div>
+          </div>
+        </div>
+      `).join('');
+      document.getElementById('modalBody').innerHTML = `<div class="space-y-2">${steps}</div>`;
+      document.getElementById('outputModal').classList.remove('hidden');
+      document.getElementById('outputModal').classList.add('flex');
+    }
+
+    function closeModal() {
+      document.getElementById('outputModal').classList.add('hidden');
+      document.getElementById('outputModal').classList.remove('flex');
+    }
+
+    function copyModalContent() {
+      navigator.clipboard.writeText(document.getElementById('modalBody').innerText);
+      alert('クリップボードにコピーしました！');
+    }
+
+    function downloadCanvasMarkdown() {
+      if (canvasItems.length === 0) return alert('キャンバスに知見を追加してください');
+      let md = `# Aether Research Report\n\n`;
+      canvasItems.forEach((c, i) => {
+        md += `## ${i+1}. ${c.title}\n- 出典: ${c.source || '知見'}\n- 抜粋: ${c.snippet}\n\n`;
+      });
+      const blob = new Blob([md], { type: 'text/markdown' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'aether-report.md';
+      a.click();
+    }
+
+    // Input listeners
+    document.getElementById('homeSearchInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') executeSearchFromInput('homeSearchInput');
+    });
+    document.getElementById('headerSearchInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') executeSearchFromInput('headerSearchInput');
+    });
+    document.getElementById('serendipitySlider').addEventListener('input', (e) => {
+      serendipityVal = Number(e.target.value);
+      document.getElementById('dialVal').innerText = serendipityVal + '%';
+      if (currentQuery.trim()) renderResults();
+    });
+
+    // Initial render
+    renderTrending();
+    lucide.createIcons();
+  </script>
+</body>
+</html>

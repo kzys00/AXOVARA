@@ -1,0 +1,6 @@
+{
+  "name": "Aether - 次世代多次元検索エンジン",
+  "description": "知識の多次元化、視点切り替えレンズ、芋づる式探索、音声対話・同時通訳、根拠明記AI要約を備えた次世代インテリジェント検索プラットフォーム。",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

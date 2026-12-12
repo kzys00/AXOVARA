@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500" viewBox="0 0 100 100" fill="none" role="img" aria-label="Axovara logo">
+  <defs>
+    <linearGradient id="aether-main" x1="15" y1="85" x2="85" y2="15" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="48%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="aether-left" x1="20" y1="85" x2="48" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="aether-right" x1="48" y1="20" x2="82" y2="85" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="aether-cross" x1="30" y1="55" x2="70" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="50%" stop-color="#C4B5FD"/>
+      <stop offset="100%" stop-color="#67E8F9"/>
+    </linearGradient>
+    <filter id="aether-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feComposite in="blur" in2="SourceGraphic" operator="over"/>
+    </filter>
+  </defs>
+
+  <!-- Outer dimensional prism -->
+  <path d="M50 9 L88 82 L70 82 L50 43 L30 82 L12 82 Z"
+        stroke="url(#aether-main)"
+        stroke-width="2.8"
+        stroke-linejoin="round"
+        opacity="0.95"/>
+
+  <!-- Left prism facet -->
+  <path d="M50 9 L30 82 L12 82 Z"
+        fill="url(#aether-left)"
+        opacity="0.18"/>
+
+  <!-- Right prism facet -->
+  <path d="M50 9 L70 82 L88 82 Z"
+        fill="url(#aether-right)"
+        opacity="0.2"/>
+
+  <!-- Central dimensional A -->
+  <path d="M50 20 L77 75 H64 L50 46 L36 75 H23 Z"
+        fill="url(#aether-main)"
+        opacity="0.95"/>
+
+  <!-- Negative-space optical intersection -->
+  <path d="M34 58 H66 L72 69 H28 Z"
+        fill="url(#aether-cross)"/>
+
+  <!-- Floating light node -->
+  <circle cx="50" cy="9" r="4" fill="#67E8F9"/>
+  <circle cx="50" cy="9" r="7" stroke="#67E8F9" stroke-opacity="0.3" stroke-width="1.2"/>
+
+  <!-- Side connection nodes -->
+  <circle cx="12" cy="82" r="2.5" fill="#3B82F6"/>
+  <circle cx="88" cy="82" r="2.5" fill="#22D3EE"/>
+
+  <!-- Subtle inner light -->
+  <path d="M50 29 L59 49" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
