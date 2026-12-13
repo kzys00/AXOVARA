@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   Compass,
   Loader2,
@@ -21,27 +22,42 @@ interface ResearchProgressViewProps {
     topicDomain: string;
     expertiseLevel: string;
   } | null;
+  onCancel?: () => void;
 }
 
 export const ResearchProgressView: React.FC<ResearchProgressViewProps> = ({
   query,
   steps,
   decisionMeta,
+  onCancel,
 }) => {
   return (
     <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
-      <div className="flex items-start gap-3">
-        <div className="p-2.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 text-cyan-700 dark:text-cyan-400">
-          <Compass className="w-6 h-6 animate-spin" style={{ animationDuration: '4s' }} />
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 text-cyan-700 dark:text-cyan-400">
+            <Compass className="w-6 h-6 animate-spin" style={{ animationDuration: '4s' }} />
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+              ステップ 3 / 4 · 芋づる式Web探索 ＆ 資料構成中
+            </p>
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
+              「{query}」の公式サイト・論文をたどり資料をまとめています
+            </h2>
+          </div>
         </div>
-        <div className="space-y-1">
-          <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-            ステップ 3 / 4 · 芋づる式Web探索 ＆ 資料構成中
-          </p>
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-            「{query}」の公式サイト・論文をたどり資料をまとめています
-          </h2>
-        </div>
+
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold shrink-0 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>中断して戻る</span>
+          </button>
+        )}
       </div>
 
       {decisionMeta && (

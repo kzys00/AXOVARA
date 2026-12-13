@@ -5,7 +5,6 @@ import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
-  Behavior,
   FunctionDeclaration,
   InteractionStatus,
   LiveServerMessage,
@@ -22,6 +21,7 @@ import {
   fetchPageDetailsAndFigures,
   fetchPagePlainText,
   fetchDirectWebArticles,
+  extractCompactKeywords,
   getTargetLanguageInstruction,
   generateContentWithFallback,
   classifyResearchWithDecisionApi,
@@ -1001,7 +1001,15 @@ app.post('/api/deep-research', async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
 
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      clientClosed = true;
+    }
+  });
+
   const sendEvent = (event: string, data: any) => {
+    if (clientClosed || res.writableEnded) return;
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
@@ -1113,6 +1121,18 @@ app.post('/api/deep-research', async (req, res) => {
     );
 
     const sourcesList = Array.from(sourceMap.values());
+    if (clientClosed) {
+      res.end();
+      return;
+    }
+    if (findings.length === 0 && sourcesList.length === 0) {
+      sendEvent('error', {
+        message: '指定されたテーマのWeb一次情報を取得できませんでした。キーワードを変えて再試行してください。',
+      });
+      res.end();
+      return;
+    }
+
     sendEvent('step', {
       id: 'search',
       status: 'done',
@@ -1130,6 +1150,11 @@ app.post('/api/deep-research', async (req, res) => {
       .map((s, i) => `[${i + 1}] ${s.title} (${s.url})`)
       .join('\n');
 
+    const effectiveFindings =
+      findings.length > 0
+        ? findings.join('\n\n')
+        : `収集済み参照ソース:\n${numberedSources}`;
+
     const reportRes = await generateContentWithFallback({
       primaryModel: 'gemini-4-hydrogen',
       contents: `あなたは調査アナリストです。以下の複数視点からの調査メモと参照URLリストを統合し、${langLabel} で体系的なディープリサーチレポートを作成してください。
@@ -1138,7 +1163,7 @@ app.post('/api/deep-research', async (req, res) => {
 【調査テーマ】: ${cleanQuery}
 
 【収集された各視点の調査結果】:
-${findings.join('\n\n')}
+${effectiveFindings}
 
 【参照可能な実在ソース一覧】:
 ${numberedSources}
@@ -1165,11 +1190,11 @@ ${numberedSources}
       sources: sourcesList,
     });
     sendEvent('done', { ok: true });
-    res.end();
+    if (!res.writableEnded) res.end();
   } catch (err: any) {
     console.error('[DeepResearch] Error:', err?.message);
     sendEvent('error', { message: err?.message || 'Deep research failed' });
-    res.end();
+    if (!res.writableEnded) res.end();
   }
 });
 
@@ -1300,7 +1325,25 @@ ${fileSummary ? `【添付資料の要約】: ${fileSummary.slice(0, 1200)}` : '
     });
 
     const parsed = parseJsonFromText<{ questions?: any[] }>(response.text || '');
-    const questions = Array.isArray(parsed?.questions) ? parsed.questions.slice(0, 7) : [];
+    const rawQuestions = Array.isArray(parsed?.questions) ? parsed.questions : [];
+    const questions = rawQuestions
+      .slice(0, 7)
+      .filter((q) => q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.length > 0)
+      .map((q, qIdx) => ({
+        id: String(q.id || `q${qIdx + 1}`),
+        question: String(q.question),
+        category: ['expertise', 'direction', 'depth', 'scope'].includes(q.category) ? q.category : 'direction',
+        multiSelect: Boolean(q.multiSelect),
+        options: q.options
+          .filter((o: any) => o && typeof o.label === 'string' && o.label.trim())
+          .slice(0, 4)
+          .map((o: any, oIdx: number) => ({
+            id: String(o.id || `opt_${qIdx + 1}_${oIdx + 1}`),
+            label: String(o.label),
+            description: o.description ? String(o.description) : undefined,
+          })),
+      }))
+      .filter((q) => q.options.length > 0);
     return res.json({ questions });
   } catch (err: any) {
     console.error('[Clarify] Error:', err?.message);
@@ -1349,7 +1392,15 @@ app.post('/api/research-flow', async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
 
+  let clientClosed = false;
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      clientClosed = true;
+    }
+  });
+
   const sendEvent = (event: string, data: any) => {
+    if (clientClosed || res.writableEnded) return;
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
@@ -1421,8 +1472,15 @@ app.post('/api/research-flow', async (req, res) => {
     ]);
 
     const parsedHopQueries = parseJsonFromText<{ queries?: string[] }>(hopQueriesRes?.text || '');
-    const secondaryQuery = parsedHopQueries?.queries?.[0] || `${cleanQuery} official paper specification`;
-    const hop2Articles = await fetchDirectWebArticles(secondaryQuery, targetLanguage);
+    const secondaryQuery =
+      parsedHopQueries?.queries?.[0] || `${extractCompactKeywords(cleanQuery)} official paper`;
+    const tertiaryQuery = parsedHopQueries?.queries?.[1];
+    const [hop2Articles, hop3Articles] = await Promise.all([
+      fetchDirectWebArticles(secondaryQuery, targetLanguage),
+      hop1Articles.length < 4 && tertiaryQuery && tertiaryQuery !== secondaryQuery
+        ? fetchDirectWebArticles(tertiaryQuery, targetLanguage)
+        : Promise.resolve([]),
+    ]);
 
     // Also include Google Search Grounding links if quota permits
     const groundingSources: { title: string; url: string; domain: string; snippet: string }[] = [];
@@ -1472,13 +1530,17 @@ app.post('/api/research-flow', async (req, res) => {
         });
       }
     }
-    for (const item of [...hop1Articles, ...hop2Articles]) {
+    for (const item of [...hop1Articles, ...hop2Articles, ...hop3Articles]) {
       if (!candidateMap.has(item.url)) {
         candidateMap.set(item.url, item);
       }
     }
 
     const candidates = Array.from(candidateMap.values());
+    if (clientClosed) {
+      res.end();
+      return;
+    }
     sendEvent('step', {
       id: 'chain_search',
       status: 'done',
@@ -1653,14 +1715,26 @@ ${sourceCorpus}
 
     const parsedReport = parseJsonFromText<any>(synthRes.text || '') || {};
 
-    // Build clean citation-free sections
+    // Build clean citation-free sections (never return blank sections array)
     const rawSections = Array.isArray(parsedReport.sections) ? parsedReport.sections : [];
-    const cleanSections = rawSections.map((sec: any, idx: number) => ({
-      id: `sec-${idx + 1}`,
-      heading: stripCitationsFromReportText(String(sec.heading || `セクション ${idx + 1}`)),
-      body: stripCitationsFromReportText(String(sec.body || '')),
-      keyTakeaway: sec.keyTakeaway ? stripCitationsFromReportText(String(sec.keyTakeaway)) : undefined,
-    }));
+    const cleanSections = rawSections
+      .filter((sec: any) => sec && (sec.heading || sec.body))
+      .map((sec: any, idx: number) => ({
+        id: `sec-${idx + 1}`,
+        heading: stripCitationsFromReportText(String(sec.heading || `セクション ${idx + 1}`)),
+        body: stripCitationsFromReportText(String(sec.body || '')),
+        keyTakeaway: sec.keyTakeaway ? stripCitationsFromReportText(String(sec.keyTakeaway)) : undefined,
+      }));
+    if (cleanSections.length === 0) {
+      cleanSections.push({
+        id: 'sec-1',
+        heading: `${cleanQuery} の概要`,
+        body: stripCitationsFromReportText(
+          String(parsedReport.executiveSummary || `「${cleanQuery}」に関する収集資料を整理しました。`)
+        ),
+        keyTakeaway: undefined,
+      });
+    }
 
     // Build clean citations list strictly verified against topSources
     const aiCitations: any[] = Array.isArray(parsedReport.citations) ? parsedReport.citations : [];
@@ -1716,8 +1790,9 @@ ${sourceCorpus}
       });
     }
 
-    // Build initial ChainNode seeds from scored sources with gemini-embedding-2 similarity
-    const initialChainNodes = topSources.slice(0, 6).map((src, idx) => ({
+    // Build initial ChainNode seeds from scored sources with real gemini-embedding-2 semantic similarity
+    const seedSlice = topSources.slice(0, 6);
+    const initialChainNodes = seedSlice.map((src, idx) => ({
       id: `chain-seed-${Date.now()}-${idx}`,
       parentId: null,
       depth: 1,
@@ -1739,6 +1814,31 @@ ${sourceCorpus}
       nextKeywords: [cleanQuery, src.domain],
       similarityScore: src.authorityScore,
     }));
+
+    if (seedSlice.length > 0 && !clientClosed) {
+      try {
+        const textsToEmbed = [
+          cleanQuery.slice(0, 800),
+          ...seedSlice.map((s) => `${s.title}\n${s.snippet}`.slice(0, 800)),
+        ];
+        const embedRes = await ai.models.embedContent({
+          model: 'gemini-embedding-2',
+          contents: textsToEmbed.map((t) => ({ parts: [{ text: t }] })),
+        });
+        const embeddings = embedRes.embeddings || [];
+        const queryVec = embeddings[0]?.values || [];
+        if (queryVec.length > 0) {
+          initialChainNodes.forEach((node, idx) => {
+            const vec = embeddings[1 + idx]?.values;
+            if (vec) {
+              node.similarityScore = similarityToPercent(cosineSimilarity(queryVec, vec));
+            }
+          });
+        }
+      } catch {
+        // Retain authorityScore fallback gracefully
+      }
+    }
 
     const finalReport: ResearchReport = {
       id: `report-${Date.now()}`,
@@ -1768,11 +1868,11 @@ ${sourceCorpus}
 
     sendEvent('report', { report: finalReport });
     sendEvent('done', { ok: true });
-    res.end();
+    if (!res.writableEnded) res.end();
   } catch (err: any) {
     console.error('[ResearchFlow] Error:', err?.message);
     sendEvent('error', { message: err?.message || '調査フローの実行中にエラーが発生しました。' });
-    res.end();
+    if (!res.writableEnded) res.end();
   }
 });
 
@@ -1954,10 +2054,43 @@ async function startServer() {
     // A. Live Voice Conversation Search (gemini-4-live)
     if (pathname === '/ws/live-voice') {
       let session: any = null;
+      let clientClosed = false;
+      const pendingInputs: Array<{ audio?: string; text?: string }> = [];
+
+      const dispatchLiveVoiceInput = (activeSession: any, msg: { audio?: string; text?: string }) => {
+        if (!activeSession) return;
+        if (msg.audio) {
+          activeSession.sendRealtimeInput({
+            audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        } else if (msg.text) {
+          activeSession.sendRealtimeInput({ text: String(msg.text) });
+        }
+      };
+
+      clientWs.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (!msg || (!msg.audio && !msg.text)) return;
+          if (session) {
+            dispatchLiveVoiceInput(session, msg);
+          } else if (pendingInputs.length < 64) {
+            pendingInputs.push(msg);
+          }
+        } catch {}
+      });
+
+      clientWs.on('close', () => {
+        clientClosed = true;
+        pendingInputs.length = 0;
+        try {
+          session?.close();
+        } catch {}
+      });
+
       const executeAxovaraSearchTool: FunctionDeclaration = {
         name: 'execute_axovara_search',
         description: 'Triggers a real-time multi-dimensional web search on the Axovara main interface for the user.',
-        behavior: Behavior.NON_BLOCKING,
         parameters: {
           type: Type.OBJECT,
           properties: {
@@ -1980,19 +2113,11 @@ async function startServer() {
             speechConfig: {
               voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } },
             },
-            thinkingConfig: {
-              thinkingLevel: ThinkingLevel.LOW,
-            },
             tools: [{ functionDeclarations: [executeAxovaraSearchTool] }],
             systemInstruction: `あなたは知識探索エンジン「Axovara」の音声対話パートナーです。
 ユーザーの質問に自然な音声で分かりやすく簡潔に答えつつ、調べたいテーマや検索意図があれば必ず execute_axovara_search ツールを呼び出して画面に検索結果を表示してください。応答言語は ${getTargetLanguageInstruction(targetLang)} を基本とします。`,
           },
           callbacks: {
-            onopen: () => {
-              if (clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'ready', mode: 'voice' }));
-              }
-            },
             onmessage: (message: LiveServerMessage) => {
               if (clientWs.readyState !== WebSocket.OPEN) return;
               const content = message.serverContent;
@@ -2010,6 +2135,9 @@ async function startServer() {
               }
               if (content?.interrupted) {
                 clientWs.send(JSON.stringify({ type: 'interrupted' }));
+              }
+              if (content?.turnComplete) {
+                clientWs.send(JSON.stringify({ type: 'turn_complete' }));
               }
               if (content?.interactionStatus) {
                 clientWs.send(
@@ -2043,46 +2171,75 @@ async function startServer() {
                 clientWs.send(JSON.stringify({ type: 'error', message: err?.message || 'Live voice session error' }));
               }
             },
-            onclose: () => {
+            onclose: (ev: any) => {
               if (clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'closed' }));
+                const code = ev?.code;
+                if (code && code !== 1000 && code !== 1001) {
+                  clientWs.send(
+                    JSON.stringify({
+                      type: 'error',
+                      message: ev?.reason || `音声セッションが切断されました (code: ${code})`,
+                    })
+                  );
+                } else {
+                  clientWs.send(JSON.stringify({ type: 'closed', code }));
+                }
+                clientWs.close();
               }
             },
           },
         });
+
+        if (clientClosed || clientWs.readyState !== WebSocket.OPEN) {
+          try {
+            session?.close();
+          } catch {}
+          return;
+        }
+
+        while (pendingInputs.length > 0) {
+          const item = pendingInputs.shift()!;
+          dispatchLiveVoiceInput(session, item);
+        }
+        clientWs.send(JSON.stringify({ type: 'ready', mode: 'voice' }));
       } catch (err: any) {
         console.error('[LiveVoice] Connect failed:', err?.message);
         if (clientWs.readyState === WebSocket.OPEN) {
           clientWs.send(JSON.stringify({ type: 'error', message: err?.message || 'Failed to start Live Voice' }));
           clientWs.close();
         }
-        return;
       }
-
-      clientWs.on('message', (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString());
-          if (msg.audio && session) {
-            session.sendRealtimeInput({
-              audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
-            });
-          } else if (msg.text && session) {
-            session.sendRealtimeInput({ text: String(msg.text) });
-          }
-        } catch {}
-      });
-
-      clientWs.on('close', () => {
-        try {
-          session?.close();
-        } catch {}
-      });
       return;
     }
 
     // B. Live Speech-to-Speech Translation (gemini-4-live-translate)
     if (pathname === '/ws/live-translate') {
       let session: any = null;
+      let clientClosed = false;
+      const pendingAudio: string[] = [];
+
+      clientWs.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (!msg?.audio) return;
+          if (session) {
+            session.sendRealtimeInput({
+              audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
+            });
+          } else if (pendingAudio.length < 64) {
+            pendingAudio.push(msg.audio);
+          }
+        } catch {}
+      });
+
+      clientWs.on('close', () => {
+        clientClosed = true;
+        pendingAudio.length = 0;
+        try {
+          session?.close();
+        } catch {}
+      });
+
       try {
         session = await liveAi.live.connect({
           model: 'gemini-4-live-translate',
@@ -2096,11 +2253,6 @@ async function startServer() {
             },
           } as any,
           callbacks: {
-            onopen: () => {
-              if (clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'ready', mode: 'translate', targetLang }));
-              }
-            },
             onmessage: (message: LiveServerMessage) => {
               if (clientWs.readyState !== WebSocket.OPEN) return;
               const content = message.serverContent;
@@ -2119,6 +2271,9 @@ async function startServer() {
               if (content?.interrupted) {
                 clientWs.send(JSON.stringify({ type: 'interrupted' }));
               }
+              if (content?.turnComplete) {
+                clientWs.send(JSON.stringify({ type: 'turn_complete' }));
+              }
             },
             onerror: (err: any) => {
               console.error('[LiveTranslate] Gemini error:', err);
@@ -2126,44 +2281,77 @@ async function startServer() {
                 clientWs.send(JSON.stringify({ type: 'error', message: err?.message || 'Live translation error' }));
               }
             },
-            onclose: () => {
+            onclose: (ev: any) => {
               if (clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'closed' }));
+                const code = ev?.code;
+                if (code && code !== 1000 && code !== 1001) {
+                  clientWs.send(
+                    JSON.stringify({
+                      type: 'error',
+                      message: ev?.reason || `リアルタイム翻訳が切断されました (code: ${code})`,
+                    })
+                  );
+                } else {
+                  clientWs.send(JSON.stringify({ type: 'closed', code }));
+                }
+                clientWs.close();
               }
             },
           },
         });
+
+        if (clientClosed || clientWs.readyState !== WebSocket.OPEN) {
+          try {
+            session?.close();
+          } catch {}
+          return;
+        }
+
+        while (pendingAudio.length > 0) {
+          const audio = pendingAudio.shift()!;
+          session.sendRealtimeInput({
+            audio: { data: audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        }
+        clientWs.send(JSON.stringify({ type: 'ready', mode: 'translate', targetLang }));
       } catch (err: any) {
         console.error('[LiveTranslate] Connect failed:', err?.message);
         if (clientWs.readyState === WebSocket.OPEN) {
           clientWs.send(JSON.stringify({ type: 'error', message: err?.message || 'Failed to start Live Translate' }));
           clientWs.close();
         }
-        return;
       }
-
-      clientWs.on('message', (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString());
-          if (msg.audio && session) {
-            session.sendRealtimeInput({
-              audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
-            });
-          }
-        } catch {}
-      });
-
-      clientWs.on('close', () => {
-        try {
-          session?.close();
-        } catch {}
-      });
       return;
     }
 
     // C. Live Audio Transcription (gemini-3.5-transcribe-live)
     if (pathname === '/ws/live-transcribe') {
       let session: any = null;
+      let clientClosed = false;
+      const pendingAudio: string[] = [];
+
+      clientWs.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (!msg?.audio) return;
+          if (session) {
+            session.sendRealtimeInput({
+              audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
+            });
+          } else if (pendingAudio.length < 64) {
+            pendingAudio.push(msg.audio);
+          }
+        } catch {}
+      });
+
+      clientWs.on('close', () => {
+        clientClosed = true;
+        pendingAudio.length = 0;
+        try {
+          session?.close();
+        } catch {}
+      });
+
       try {
         session = await liveAi.live.connect({
           model: 'gemini-3.5-transcribe-live',
@@ -2174,11 +2362,6 @@ async function startServer() {
             },
           },
           callbacks: {
-            onopen: () => {
-              if (clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'ready', mode: 'transcribe' }));
-              }
-            },
             onmessage: (message: LiveServerMessage) => {
               if (clientWs.readyState !== WebSocket.OPEN) return;
               const content = message.serverContent;
@@ -2207,13 +2390,39 @@ async function startServer() {
                 );
               }
             },
-            onclose: () => {
+            onclose: (ev: any) => {
               if (clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'closed' }));
+                const code = ev?.code;
+                if (code && code !== 1000 && code !== 1001) {
+                  clientWs.send(
+                    JSON.stringify({
+                      type: 'error',
+                      message: ev?.reason || `音声文字起こしセッションが切断されました (code: ${code})`,
+                    })
+                  );
+                } else {
+                  clientWs.send(JSON.stringify({ type: 'closed', code }));
+                }
+                clientWs.close();
               }
             },
           },
         });
+
+        if (clientClosed || clientWs.readyState !== WebSocket.OPEN) {
+          try {
+            session?.close();
+          } catch {}
+          return;
+        }
+
+        while (pendingAudio.length > 0) {
+          const audio = pendingAudio.shift()!;
+          session.sendRealtimeInput({
+            audio: { data: audio, mimeType: 'audio/pcm;rate=16000' },
+          });
+        }
+        clientWs.send(JSON.stringify({ type: 'ready', mode: 'transcribe' }));
       } catch (err: any) {
         console.error('[LiveTranscribe] Connect failed:', err?.message);
         if (clientWs.readyState === WebSocket.OPEN) {
@@ -2222,25 +2431,7 @@ async function startServer() {
           );
           clientWs.close();
         }
-        return;
       }
-
-      clientWs.on('message', (raw) => {
-        try {
-          const msg = JSON.parse(raw.toString());
-          if (msg.audio && session) {
-            session.sendRealtimeInput({
-              audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
-            });
-          }
-        } catch {}
-      });
-
-      clientWs.on('close', () => {
-        try {
-          session?.close();
-        } catch {}
-      });
     }
   });
 

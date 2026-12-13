@@ -2,8 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SupportedLanguageCode } from '../types/search';
 import { SUPPORTED_LANGUAGES } from '../utils/i18n';
 import {
+  base64PcmToFloat32,
+  createResumedAudioContext,
+  downsampleFloat32,
+  finalizeLatestTranscript,
+  mergeStreamingTranscript,
+  pcmFloat32ToBase64,
+  VoiceTranscriptEntry,
+} from '../utils/audioUtils';
+import {
+  ArrowRight,
   Languages,
-  Loader2,
   Mic,
   MicOff,
   Search,
@@ -20,41 +29,6 @@ interface VoiceLiveModalProps {
   onTriggerSearch: (query: string) => void;
 }
 
-interface TranscriptEntry {
-  id: string;
-  speaker: 'user' | 'ai' | 'system';
-  text: string;
-}
-
-function pcmFloat32ToBase64(float32: Float32Array): string {
-  const int16 = new Int16Array(float32.length);
-  for (let i = 0; i < float32.length; i++) {
-    const s = Math.max(-1, Math.min(1, float32[i]));
-    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
-  const bytes = new Uint8Array(int16.buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
-function base64PcmToFloat32(base64: string): Float32Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const int16 = new Int16Array(bytes.buffer);
-  const float32 = new Float32Array(int16.length);
-  for (let i = 0; i < int16.length; i++) {
-    float32[i] = int16[i] / 32768;
-  }
-  return float32;
-}
-
 export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   isOpen,
   initialMode,
@@ -68,29 +42,27 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   );
   const [status, setStatus] = useState<'idle' | 'connecting' | 'active' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
+  const [transcripts, setTranscripts] = useState<VoiceTranscriptEntry[]>([]);
   const [textInput, setTextInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [pendingSearchQuery, setPendingSearchQuery] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsReadyRef = useRef(false);
+  const sessionTokenRef = useRef(0);
+  const searchRedirectTimerRef = useRef<number | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const outputCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const zeroGainRef = useRef<GainNode | null>(null);
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setMode(initialMode);
-      setTranslateLang(targetLanguage === 'ja' ? 'en' : targetLanguage);
-    } else {
-      stopSession();
-    }
-    return () => {
-      stopSession();
-    };
-  }, [isOpen, initialMode]);
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [transcripts, errorMsg]);
 
   const clearScheduledAudio = () => {
     for (const src of activeSourcesRef.current) {
@@ -106,6 +78,65 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     }
   };
 
+  const cleanupMediaAndSocket = (closeSocket: boolean = true) => {
+    if (searchRedirectTimerRef.current !== null) {
+      window.clearTimeout(searchRedirectTimerRef.current);
+      searchRedirectTimerRef.current = null;
+    }
+    wsReadyRef.current = false;
+    clearScheduledAudio();
+
+    try {
+      processorRef.current?.disconnect();
+    } catch {}
+    processorRef.current = null;
+
+    try {
+      zeroGainRef.current?.disconnect();
+    } catch {}
+    zeroGainRef.current = null;
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (inputCtxRef.current) {
+      inputCtxRef.current.close().catch(() => {});
+      inputCtxRef.current = null;
+    }
+    if (outputCtxRef.current) {
+      outputCtxRef.current.close().catch(() => {});
+      outputCtxRef.current = null;
+    }
+    if (closeSocket && wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
+    setAiBusy(false);
+  };
+
+  const stopSession = () => {
+    sessionTokenRef.current += 1;
+    cleanupMediaAndSocket(true);
+    setPendingSearchQuery(null);
+    setStatus('idle');
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setTranslateLang(targetLanguage === 'ja' ? 'en' : targetLanguage);
+      setErrorMsg(null);
+    } else {
+      stopSession();
+    }
+    return () => {
+      stopSession();
+    };
+  }, [isOpen, initialMode, targetLanguage]);
+
   const playPcmChunk = (base64: string) => {
     const ctx = outputCtxRef.current;
     if (!ctx) return;
@@ -113,6 +144,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
       ctx.resume().catch(() => {});
     }
     const samples = base64PcmToFloat32(base64);
+    if (!samples.length) return;
     const buffer = ctx.createBuffer(1, samples.length, 24000);
     buffer.getChannelData(0).set(samples);
 
@@ -131,76 +163,88 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     };
   };
 
-  const stopSession = () => {
-    clearScheduledAudio();
-    try {
-      processorRef.current?.disconnect();
-    } catch {}
-    processorRef.current = null;
-
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (inputCtxRef.current) {
-      inputCtxRef.current.close().catch(() => {});
-      inputCtxRef.current = null;
-    }
-    if (outputCtxRef.current) {
-      outputCtxRef.current.close().catch(() => {});
-      outputCtxRef.current = null;
-    }
-    if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch {}
-      wsRef.current = null;
-    }
-    setStatus('idle');
-    setAiBusy(false);
-  };
-
-  const startSession = async (chosenMode: 'voice' | 'translate') => {
-    stopSession();
+  const startSession = async (
+    chosenMode: 'voice' | 'translate',
+    chosenLangOverride?: SupportedLanguageCode
+  ) => {
+    const token = ++sessionTokenRef.current;
+    cleanupMediaAndSocket(true);
     setStatus('connecting');
     setErrorMsg(null);
+    setPendingSearchQuery(null);
     setTranscripts([]);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('このブラウザ環境ではマイク入力（MediaDevices）が利用できません。');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (token !== sessionTokenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
-      const outputCtx = new AudioContext({ sampleRate: 24000 });
+      const inputCtx = await createResumedAudioContext(16000);
+      const outputCtx = await createResumedAudioContext(24000);
+      if (token !== sessionTokenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        inputCtx.close().catch(() => {});
+        outputCtx.close().catch(() => {});
+        return;
+      }
       inputCtxRef.current = inputCtx;
       outputCtxRef.current = outputCtx;
       nextStartTimeRef.current = outputCtx.currentTime;
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const path = chosenMode === 'translate' ? '/ws/live-translate' : '/ws/live-voice';
-      const langParam = chosenMode === 'translate' ? translateLang : targetLanguage;
-      const ws = new WebSocket(`${proto}//${window.location.host}${path}?lang=${encodeURIComponent(langParam)}`);
+      const activeLang = chosenLangOverride || translateLang;
+      const langParam = chosenMode === 'translate' ? activeLang : targetLanguage;
+      const ws = new WebSocket(
+        `${proto}//${window.location.host}${path}?lang=${encodeURIComponent(langParam)}`
+      );
       wsRef.current = ws;
 
-      ws.onopen = () => {
-        const source = inputCtx.createMediaStreamSource(stream);
-        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
+      const source = inputCtx.createMediaStreamSource(stream);
+      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+      const zeroGain = inputCtx.createGain();
+      zeroGain.gain.value = 0;
 
-        processor.onaudioprocess = (ev) => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          const b64 = pcmFloat32ToBase64(ev.inputBuffer.getChannelData(0));
-          ws.send(JSON.stringify({ audio: b64 }));
-        };
+      processorRef.current = processor;
+      zeroGainRef.current = zeroGain;
 
-        source.connect(processor);
-        processor.connect(inputCtx.destination);
+      processor.onaudioprocess = (ev) => {
+        if (
+          token !== sessionTokenRef.current ||
+          !wsReadyRef.current ||
+          ws.readyState !== WebSocket.OPEN
+        ) {
+          return;
+        }
+        const rawFloat = ev.inputBuffer.getChannelData(0);
+        const downsampled = downsampleFloat32(rawFloat, inputCtx.sampleRate, 16000);
+        if (!downsampled.length) return;
+        const b64 = pcmFloat32ToBase64(downsampled);
+        ws.send(JSON.stringify({ audio: b64 }));
       };
 
+      source.connect(processor);
+      processor.connect(zeroGain);
+      zeroGain.connect(inputCtx.destination);
+
       ws.onmessage = (event) => {
+        if (token !== sessionTokenRef.current) return;
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === 'ready') {
+            wsReadyRef.current = true;
             setStatus('active');
             setTranscripts([
               {
@@ -208,7 +252,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                 speaker: 'system',
                 text:
                   chosenMode === 'translate'
-                    ? `同時音声翻訳が接続されました（出力言語: ${translateLang.toUpperCase()}）。話しかけてください。`
+                    ? `同時音声翻訳が接続されました（出力言語: ${activeLang.toUpperCase()}）。話しかけてください。`
                     : '音声対話検索が接続されました。調べたいテーマを話しかけてください。',
               },
             ]);
@@ -216,44 +260,62 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
             playPcmChunk(msg.audio);
           } else if (msg.type === 'interrupted') {
             clearScheduledAudio();
+            setTranscripts((prev) => finalizeLatestTranscript(prev));
+          } else if (msg.type === 'turn_complete') {
+            setTranscripts((prev) => finalizeLatestTranscript(prev));
           } else if (msg.type === 'status') {
             setAiBusy(Boolean(msg.busy));
           } else if (msg.type === 'input_transcript' && msg.text) {
-            setTranscripts((prev) => [
-              ...prev,
-              { id: `u-${Date.now()}-${Math.random()}`, speaker: 'user', text: msg.text },
-            ]);
+            setTranscripts((prev) => mergeStreamingTranscript(prev, 'user', String(msg.text)));
           } else if (msg.type === 'output_transcript' && msg.text) {
-            setTranscripts((prev) => [
-              ...prev,
-              { id: `a-${Date.now()}-${Math.random()}`, speaker: 'ai', text: msg.text },
-            ]);
+            setTranscripts((prev) => mergeStreamingTranscript(prev, 'ai', String(msg.text)));
           } else if (msg.type === 'search_command' && msg.query) {
+            const nextQuery = String(msg.query).trim();
+            if (!nextQuery) return;
+            setPendingSearchQuery(nextQuery);
             setTranscripts((prev) => [
-              ...prev,
+              ...finalizeLatestTranscript(prev),
               {
                 id: `s-${Date.now()}`,
                 speaker: 'system',
-                text: `検索を実行中: 「${msg.query}」`,
+                text: `検索を実行中: 「${nextQuery}」`,
               },
             ]);
-            onTriggerSearch(msg.query);
+            if (searchRedirectTimerRef.current !== null) {
+              window.clearTimeout(searchRedirectTimerRef.current);
+            }
+            // Give the Live voice response ~1.1s so audio confirmation finishes gracefully
+            searchRedirectTimerRef.current = window.setTimeout(() => {
+              if (token === sessionTokenRef.current) {
+                onTriggerSearch(nextQuery);
+              }
+            }, 1100);
           } else if (msg.type === 'error') {
             setErrorMsg(msg.message || 'セッションエラーが発生しました。');
             setStatus('error');
+            cleanupMediaAndSocket(false);
+          } else if (msg.type === 'closed') {
+            cleanupMediaAndSocket(false);
+            setStatus((prev) => (prev === 'error' ? 'error' : 'idle'));
           }
         } catch {}
       };
 
       ws.onerror = () => {
+        if (token !== sessionTokenRef.current) return;
         setErrorMsg('WebSocket接続に失敗しました。マイク権限とサーバー状態を確認してください。');
         setStatus('error');
+        cleanupMediaAndSocket(false);
       };
 
       ws.onclose = () => {
+        if (token !== sessionTokenRef.current) return;
+        cleanupMediaAndSocket(false);
         setStatus((prev) => (prev === 'error' ? 'error' : 'idle'));
       };
     } catch (err: any) {
+      if (token !== sessionTokenRef.current) return;
+      cleanupMediaAndSocket(true);
       setErrorMsg(err?.message || 'マイクへのアクセスが許可されていません。');
       setStatus('error');
     }
@@ -261,11 +323,14 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
 
   const handleSendTextToVoice = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!textInput.trim() || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ text: textInput.trim() }));
+    const trimmed = textInput.trim();
+    if (!trimmed || !wsRef.current || !wsReadyRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    wsRef.current.send(JSON.stringify({ text: trimmed }));
     setTranscripts((prev) => [
-      ...prev,
-      { id: `ut-${Date.now()}`, speaker: 'user', text: textInput.trim() },
+      ...finalizeLatestTranscript(prev),
+      { id: `ut-${Date.now()}`, speaker: 'user', text: trimmed, finalized: true },
     ]);
     setTextInput('');
   };
@@ -298,7 +363,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {mode === 'translate'
                   ? '話した内容をリアルタイムで選択言語へ音声翻訳します'
-                  : '自然な会話で質問し、そのままWeb検索結果画面を操作できます'}
+                  : '自然な会話で質問し、そのまま調査フローへ進むことができます'}
               </p>
             </div>
           </div>
@@ -354,8 +419,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
                 onChange={(e) => {
                   const next = e.target.value as SupportedLanguageCode;
                   setTranslateLang(next);
-                  if (status === 'active') {
-                    stopSession();
+                  if (status === 'active' || status === 'connecting') {
+                    startSession('translate', next);
                   }
                 }}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-medium"
@@ -381,7 +446,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
               <p className="text-xs max-w-md">
                 {mode === 'translate'
                   ? '70言語以上に対応した超低遅延の音声同時通訳を行います。'
-                  : '例:「RustとGoの違いを教えて。画面でも検索して！」と話しかけてみてください。'}
+                  : '例:「量子コンピュータの最新動向を調べて」と話しかけてみてください。'}
               </p>
             </div>
           )}
@@ -400,7 +465,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
               {t.speaker === 'system' ? (
                 <span className="text-xs px-3 py-1 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 flex items-center gap-1.5">
                   <Search className="w-3.5 h-3.5" />
-                  {t.text}
+                  <span>{t.text}</span>
                 </span>
               ) : (
                 <div
@@ -416,11 +481,25 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
             </div>
           ))}
 
+          {pendingSearchQuery && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => onTriggerSearch(pendingSearchQuery)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors"
+              >
+                <span>「{pendingSearchQuery}」の調査画面へ進む</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-200">
               {errorMsg}
             </div>
           )}
+          <div ref={logEndRef} />
         </div>
 
         {/* Footer Controls */}

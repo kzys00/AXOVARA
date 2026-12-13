@@ -11,6 +11,7 @@ import {
   SupportedLanguageCode,
   WebSource,
 } from '../types/search';
+import { consumeSseStream } from './sseUtils';
 
 export interface SearchApiResponse {
   query: string;
@@ -53,15 +54,19 @@ export async function transcribeAudioFile(
   return data;
 }
 
-export async function generateClarificationQuestions(params: {
-  query: string;
-  fileSummary?: string;
-  targetLanguage: SupportedLanguageCode;
-}): Promise<{ questions: ClarificationQuestion[] }> {
+export async function generateClarificationQuestions(
+  params: {
+    query: string;
+    fileSummary?: string;
+    targetLanguage: SupportedLanguageCode;
+  },
+  signal?: AbortSignal
+): Promise<{ questions: ClarificationQuestion[] }> {
   const response = await fetch('/api/clarify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+    signal,
   });
   const data = await response.json();
   if (!response.ok) {
@@ -184,14 +189,17 @@ export async function summarizeCardGrounded(
   return data as CardGroundedSummary;
 }
 
-export async function discoverChainNodes(params: {
-  seedQuery?: string;
-  seedCard?: SearchResultCard;
-  parentId?: string | null;
-  depth?: number;
-  existingCards?: SearchResultCard[];
-  targetLanguage?: SupportedLanguageCode;
-}): Promise<{
+export async function discoverChainNodes(
+  params: {
+    seedQuery?: string;
+    seedCard?: SearchResultCard;
+    parentId?: string | null;
+    depth?: number;
+    existingCards?: SearchResultCard[];
+    targetLanguage?: SupportedLanguageCode;
+  },
+  signal?: AbortSignal
+): Promise<{
   seedText: string;
   nodes: ChainNode[];
   matchedExistingCards: { id: string; title: string; url: string; similarityScore: number }[];
@@ -200,6 +208,7 @@ export async function discoverChainNodes(params: {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+    signal,
   });
 
   const data = await response.json();
@@ -266,12 +275,14 @@ export async function runGuidedResearchStream(
     targetLanguage: SupportedLanguageCode;
     latLng?: { latitude: number; longitude: number } | null;
   },
-  onEvent: (ev: ResearchFlowStreamEvent) => void
+  onEvent: (ev: ResearchFlowStreamEvent) => void,
+  signal?: AbortSignal
 ): Promise<void> {
   const response = await fetch('/api/research-flow', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+    signal,
   });
 
   if (!response.ok || !response.body) {
@@ -279,33 +290,24 @@ export async function runGuidedResearchStream(
     throw new Error(data.error || data.message || '調査フローの開始に失敗しました。');
   }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  let receivedTerminalEvent = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const frames = buffer.split('\n\n');
-    buffer = frames.pop() || '';
-
-    for (const frame of frames) {
-      const eventMatch = frame.match(/^event:\s*(.+)$/m);
-      const dataMatch = frame.match(/^data:\s*(.+)$/m);
-      if (!eventMatch || !dataMatch) continue;
-      const eventName = eventMatch[1].trim();
-      const payload = JSON.parse(dataMatch[1]);
-
-      if (eventName === 'step') {
-        onEvent({ type: 'step', ...payload });
-      } else if (eventName === 'decision') {
-        onEvent({ type: 'decision', ...payload });
-      } else if (eventName === 'report') {
-        onEvent({ type: 'report', report: payload.report });
-      } else if (eventName === 'error') {
-        onEvent({ type: 'error', message: payload.message || '調査中にエラーが発生しました。' });
-      }
+  await consumeSseStream(response.body, ({ event, data }) => {
+    if (signal?.aborted) return;
+    if (event === 'step') {
+      onEvent({ type: 'step', ...data });
+    } else if (event === 'decision') {
+      onEvent({ type: 'decision', ...data });
+    } else if (event === 'report') {
+      receivedTerminalEvent = true;
+      onEvent({ type: 'report', report: data.report });
+    } else if (event === 'error') {
+      receivedTerminalEvent = true;
+      onEvent({ type: 'error', message: data.message || '調査中にエラーが発生しました。' });
     }
+  });
+
+  if (!signal?.aborted && !receivedTerminalEvent) {
+    throw new Error('調査ストリームが途中で終了しました。通信状態を確認して再試行してください。');
   }
 }

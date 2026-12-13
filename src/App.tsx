@@ -72,6 +72,8 @@ export default function App() {
   const [recentUpdatedAt, setRecentUpdatedAt] = useState<string>('');
   const [isRefreshingRecent, setIsRefreshingRecent] = useState(false);
   const lastRecentFetchedAtRef = useRef<number>(0);
+  const clarifyAbortRef = useRef<AbortController | null>(null);
+  const researchAbortRef = useRef<AbortController | null>(null);
 
   // Optional Location Grounding
   const [useLocation, setUseLocation] = useState(false);
@@ -224,6 +226,11 @@ export default function App() {
     const q = rawQuery.trim();
     if (!q) return;
 
+    clarifyAbortRef.current?.abort();
+    researchAbortRef.current?.abort();
+    const controller = new AbortController();
+    clarifyAbortRef.current = controller;
+
     setInputValue(q);
     setActiveQuery(q);
     setResearchStage('clarifying');
@@ -234,16 +241,24 @@ export default function App() {
     setClarifyNote('');
 
     try {
-      const res = await generateClarificationQuestions({
-        query: q,
-        fileSummary: attachedFileContext || undefined,
-        targetLanguage,
-      });
+      const res = await generateClarificationQuestions(
+        {
+          query: q,
+          fileSummary: attachedFileContext || undefined,
+          targetLanguage,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
       setClarifyQuestions((res.questions || []).slice(0, 7));
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       setClarifyError(err?.message || '質問の設計に失敗しました。');
     } finally {
-      setIsLoadingQuestions(false);
+      if (clarifyAbortRef.current === controller) {
+        clarifyAbortRef.current = null;
+        setIsLoadingQuestions(false);
+      }
     }
   };
 
@@ -267,6 +282,10 @@ export default function App() {
   // Step 2 -> Step 3 -> Step 4: Execute Guided Chain Investigation Stream
   const handleBeginInvestigation = async (skipQuestions: boolean = false) => {
     if (!activeQuery.trim()) return;
+
+    researchAbortRef.current?.abort();
+    const controller = new AbortController();
+    researchAbortRef.current = controller;
 
     const compiledAnswers: ClarificationAnswer[] = skipQuestions
       ? []
@@ -302,6 +321,7 @@ export default function App() {
           latLng: useLocation ? latLng : null,
         },
         (ev) => {
+          if (controller.signal.aborted) return;
           if (ev.type === 'step') {
             setProgressSteps((prev) => {
               const idx = prev.findIndex((s) => s.id === ev.id);
@@ -332,10 +352,16 @@ export default function App() {
           } else if (ev.type === 'error') {
             setResearchError(ev.message);
           }
-        }
+        },
+        controller.signal
       );
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       setResearchError(err?.message || '調査の実行中にエラーが発生しました。');
+    } finally {
+      if (researchAbortRef.current === controller) {
+        researchAbortRef.current = null;
+      }
     }
   };
 
@@ -356,6 +382,9 @@ export default function App() {
   };
 
   const handleResetToHome = () => {
+    clarifyAbortRef.current?.abort();
+    researchAbortRef.current?.abort();
+    setIsLoadingQuestions(false);
     setResearchStage('home');
     setResearchError(null);
     setClarifyError(null);
@@ -515,6 +544,7 @@ export default function App() {
                   query={activeQuery}
                   steps={progressSteps}
                   decisionMeta={decisionMeta}
+                  onCancel={researchError ? undefined : handleResetToHome}
                 />
 
                 {researchError && (

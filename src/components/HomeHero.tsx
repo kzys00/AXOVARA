@@ -20,6 +20,11 @@ import { RecentSearchEntry, SupportedLanguageCode } from '../types/search';
 import { SAMPLE_QUERIES } from '../data/mockData';
 import { getUiText } from '../utils/i18n';
 import { analyzeUploadedDocument, transcribeAudioFile } from '../utils/geminiClient';
+import {
+  createResumedAudioContext,
+  downsampleFloat32,
+  pcmFloat32ToBase64,
+} from '../utils/audioUtils';
 
 interface HomeHeroProps {
   query: string;
@@ -41,21 +46,6 @@ interface HomeHeroProps {
   onOpenVoiceModal: (mode: 'voice' | 'translate') => void;
   onOpenResearchModal: () => void;
   onOpenDocsModal: () => void;
-}
-
-function pcmFloat32ToBase64(float32: Float32Array): string {
-  const int16 = new Int16Array(float32.length);
-  for (let i = 0; i < float32.length; i++) {
-    const s = Math.max(-1, Math.min(1, float32[i]));
-    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
-  const bytes = new Uint8Array(int16.buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
 }
 
 const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.webm', '.m4a', '.ogg', '.aac', '.flac'];
@@ -93,17 +83,28 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
   const [micError, setMicError] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsReadyRef = useRef(false);
+  const transcribeTokenRef = useRef(0);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const zeroGainRef = useRef<GainNode | null>(null);
   const latestQueryRef = useRef(query);
   latestQueryRef.current = query;
+  const latestInterimRef = useRef(interimTranscript);
+  latestInterimRef.current = interimTranscript;
 
-  const stopLiveTranscribe = () => {
+  const cleanupTranscribeMedia = (closeSocket: boolean = true) => {
+    wsReadyRef.current = false;
     try {
       processorRef.current?.disconnect();
     } catch {}
     processorRef.current = null;
+
+    try {
+      zeroGainRef.current?.disconnect();
+    } catch {}
+    zeroGainRef.current = null;
 
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -113,34 +114,75 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
       audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
-    if (wsRef.current) {
+    if (closeSocket && wsRef.current) {
       try {
         wsRef.current.close();
       } catch {}
       wsRef.current = null;
     }
     setIsRecording(false);
+  };
+
+  const commitPendingInterim = (): string => {
+    const pending = latestInterimRef.current.trim();
+    const base = latestQueryRef.current.trim();
+    if (!pending) return base;
+    const merged = base ? `${base} ${pending}` : pending;
+    onQueryChange(merged);
     setInterimTranscript('');
+    return merged;
+  };
+
+  const stopLiveTranscribe = (commitPending: boolean = true) => {
+    transcribeTokenRef.current += 1;
+    if (commitPending) {
+      commitPendingInterim();
+    } else {
+      setInterimTranscript('');
+    }
+    cleanupTranscribeMedia(true);
   };
 
   useEffect(() => {
     return () => {
-      stopLiveTranscribe();
+      transcribeTokenRef.current += 1;
+      cleanupTranscribeMedia(true);
     };
   }, []);
 
   const toggleLiveTranscribe = async () => {
     if (isRecording) {
-      stopLiveTranscribe();
+      stopLiveTranscribe(true);
       return;
     }
+    const token = ++transcribeTokenRef.current;
+    cleanupTranscribeMedia(true);
     setMicError(null);
     setInterimTranscript('');
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('このブラウザ環境ではマイク入力が利用できません。');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (token !== transcribeTokenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
-      const audioCtx = new AudioContext({ sampleRate: 16000 });
+      const audioCtx = await createResumedAudioContext(16000);
+      if (token !== transcribeTokenRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        audioCtx.close().catch(() => {});
+        return;
+      }
       audioCtxRef.current = audioCtx;
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -149,26 +191,43 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
       );
       wsRef.current = ws;
 
-      ws.onopen = () => {
-        setIsRecording(true);
-        const source = audioCtx.createMediaStreamSource(stream);
-        const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
+      const source = audioCtx.createMediaStreamSource(stream);
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+      const zeroGain = audioCtx.createGain();
+      zeroGain.gain.value = 0;
 
-        processor.onaudioprocess = (ev) => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          const b64 = pcmFloat32ToBase64(ev.inputBuffer.getChannelData(0));
-          ws.send(JSON.stringify({ audio: b64 }));
-        };
+      processorRef.current = processor;
+      zeroGainRef.current = zeroGain;
 
-        source.connect(processor);
-        processor.connect(audioCtx.destination);
+      processor.onaudioprocess = (ev) => {
+        if (
+          token !== transcribeTokenRef.current ||
+          !wsReadyRef.current ||
+          ws.readyState !== WebSocket.OPEN
+        ) {
+          return;
+        }
+        const downsampled = downsampleFloat32(
+          ev.inputBuffer.getChannelData(0),
+          audioCtx.sampleRate,
+          16000
+        );
+        if (!downsampled.length) return;
+        ws.send(JSON.stringify({ audio: pcmFloat32ToBase64(downsampled) }));
       };
 
+      source.connect(processor);
+      processor.connect(zeroGain);
+      zeroGain.connect(audioCtx.destination);
+
       ws.onmessage = (event) => {
+        if (token !== transcribeTokenRef.current) return;
         try {
           const msg = JSON.parse(event.data);
-          if (msg.type === 'interim_transcript' && msg.text) {
+          if (msg.type === 'ready') {
+            wsReadyRef.current = true;
+            setIsRecording(true);
+          } else if (msg.type === 'interim_transcript' && msg.text) {
             setInterimTranscript(String(msg.text));
           } else if (msg.type === 'transcript' && msg.text) {
             const added = String(msg.text).trim();
@@ -179,22 +238,27 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
             setInterimTranscript('');
           } else if (msg.type === 'error') {
             setMicError(msg.message || 'リアルタイム文字起こしに失敗しました。');
-            stopLiveTranscribe();
+            stopLiveTranscribe(false);
+          } else if (msg.type === 'closed') {
+            cleanupTranscribeMedia(false);
           }
         } catch {}
       };
 
       ws.onerror = () => {
+        if (token !== transcribeTokenRef.current) return;
         setMicError('音声文字起こし接続に失敗しました。マイク権限をご確認ください。');
-        stopLiveTranscribe();
+        cleanupTranscribeMedia(false);
       };
 
       ws.onclose = () => {
-        setIsRecording(false);
+        if (token !== transcribeTokenRef.current) return;
+        cleanupTranscribeMedia(false);
       };
     } catch (err: any) {
+      if (token !== transcribeTokenRef.current) return;
+      cleanupTranscribeMedia(true);
       setMicError(err?.message || 'マイクの使用が許可されていません。');
-      stopLiveTranscribe();
     }
   };
 
@@ -233,9 +297,20 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     }
   };
 
+  const handleSubmitQuery = () => {
+    if (isBusy || isProcessingFile) return;
+    const finalQuery = isRecording ? commitPendingInterim() : query.trim();
+    if (isRecording) {
+      stopLiveTranscribe(false);
+    }
+    if (finalQuery) {
+      onStartFlow(finalQuery);
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && query.trim() && !isBusy && !isProcessingFile) {
-      onStartFlow(query.trim());
+    if (e.key === 'Enter') {
+      handleSubmitQuery();
     }
   };
 
@@ -303,8 +378,8 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
                 <button
                   type="button"
-                  disabled={isBusy || !query.trim() || isProcessingFile}
-                  onClick={() => onStartFlow(query.trim())}
+                  disabled={isBusy || (!query.trim() && !interimTranscript.trim()) || isProcessingFile}
+                  onClick={handleSubmitQuery}
                   className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
                 >
                   {isBusy ? (

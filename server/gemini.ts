@@ -273,9 +273,19 @@ export interface DirectWebSource {
   sourceType: 'paper' | 'community' | 'official' | 'benchmark';
 }
 
+export function extractCompactKeywords(rawQuery: string): string {
+  const cleaned = rawQuery
+    .replace(/[？?！!。、,.\n\r「」『』（）()]+/g, ' ')
+    .replace(/(?:について|とは|って|を調べて|教えてください|教えて|知りたい|まとめて|わかりやすく|初心者向けに|最新の|動向|解説)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = cleaned.split(' ').filter((w) => w.length >= 2).slice(0, 4);
+  return parts.join(' ') || rawQuery.trim().slice(0, 40);
+}
+
 /**
  * Fetches direct, non-redirect web articles from open web knowledge APIs
- * (Wikipedia, Qiita, GitHub, HackerNews, arXiv, DuckDuckGo, Zenn).
+ * (Wikipedia, Qiita, Zenn, GitHub, HackerNews, arXiv, Crossref, DuckDuckGo).
  */
 export async function fetchDirectWebArticles(
   query: string,
@@ -292,203 +302,270 @@ export async function fetchDirectWebArticles(
   };
 
   const wikiLang = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'].includes(lang) ? lang : 'ja';
+  const compactQuery = extractCompactKeywords(query);
 
-  const tasks: Promise<void>[] = [
-    // 1. Wikipedia (Selected language + English fallback)
-    (async () => {
-      for (const wl of Array.from(new Set([wikiLang, 'en']))) {
+  const runBatch = async (q: string) => {
+    const tasks: Promise<void>[] = [
+      // 1. Wikipedia (Selected language + English fallback)
+      (async () => {
+        for (const wl of Array.from(new Set([wikiLang, 'en']))) {
+          try {
+            const url = `https://${wl}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=6&format=json&utf8=1`;
+            const res = await fetch(url, { signal: AbortSignal.timeout(2800) });
+            if (!res.ok) continue;
+            const data = await res.json();
+            for (const row of data.query?.search || []) {
+              const pageUrl = `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(row.title).replace(/ /g, '_'))}`;
+              const snippet = String(row.snippet || '').replace(/<[^>]+>/g, '').trim();
+              addItem({
+                title: `${row.title} - Wikipedia (${wl.toUpperCase()})`,
+                url: pageUrl,
+                domain: `${wl}.wikipedia.org`,
+                source: `Wikipedia (${wl.toUpperCase()})`,
+                snippet: snippet || `${row.title}に関する百科事典的解説および背景知識。`,
+                year: '2026',
+                sourceType: 'official',
+              });
+            }
+          } catch {}
+        }
+      })(),
+
+      // 2. Qiita API
+      (async () => {
         try {
-          const url = `https://${wl}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=6&format=json&utf8=1`;
-          const res = await fetch(url, { signal: AbortSignal.timeout(2800) });
-          if (!res.ok) continue;
+          const res = await fetch(
+            `https://qiita.com/api/v2/items?query=${encodeURIComponent(q)}&per_page=8`,
+            { signal: AbortSignal.timeout(2800) }
+          );
+          if (!res.ok) return;
+          const items = await res.json();
+          if (Array.isArray(items)) {
+            for (const item of items) {
+              const bodySnippet = String(item.body || '')
+                .replace(/[#*`>\[\]()]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 260);
+              addItem({
+                title: String(item.title || ''),
+                url: String(item.url || ''),
+                domain: 'qiita.com',
+                source: `Qiita (${item.user?.id || 'Engineer'})`,
+                snippet: bodySnippet || `${item.title} に関する実践記事・技術検証ノート。`,
+                year: item.created_at ? String(item.created_at).slice(0, 4) : '2026',
+                sourceType: 'community',
+              });
+            }
+          }
+        } catch {}
+      })(),
+
+      // 3. Zenn API (Technical articles)
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://zenn.dev/api/articles?q=${encodeURIComponent(q)}&order=liked&count=6`,
+            { signal: AbortSignal.timeout(2800) }
+          );
+          if (!res.ok) return;
           const data = await res.json();
-          for (const row of data.query?.search || []) {
-            const pageUrl = `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(row.title).replace(/ /g, '_'))}`;
-            const snippet = String(row.snippet || '').replace(/<[^>]+>/g, '').trim();
+          for (const art of data.articles || []) {
+            const pathStr = art.path || (art.user?.username && art.slug ? `/${art.user.username}/articles/${art.slug}` : '');
+            if (!pathStr) continue;
             addItem({
-              title: `${row.title} - Wikipedia (${wl.toUpperCase()})`,
-              url: pageUrl,
-              domain: `${wl}.wikipedia.org`,
-              source: `Wikipedia (${wl.toUpperCase()})`,
-              snippet: snippet || `${row.title}に関する百科事典的解説および背景知識。`,
-              year: '2026',
+              title: String(art.title || ''),
+              url: `https://zenn.dev${pathStr}`,
+              domain: 'zenn.dev',
+              source: `Zenn (${art.user?.name || art.user?.username || 'Engineer'})`,
+              snippet: `${art.title}（${art.liked_count ?? 0} likes, ${art.body_letters_count ?? 0}文字）の技術解説記事。`,
+              year: art.published_at ? String(art.published_at).slice(0, 4) : '2026',
+              sourceType: 'community',
+            });
+          }
+        } catch {}
+      })(),
+
+      // 4. GitHub Repositories Search
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&per_page=6`,
+            {
+              signal: AbortSignal.timeout(2800),
+              headers: { 'User-Agent': 'aistudio-build' },
+            }
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          for (const repo of data.items || []) {
+            addItem({
+              title: `${repo.full_name} — ${repo.description ? String(repo.description).slice(0, 80) : 'GitHub Repository'}`,
+              url: String(repo.html_url || ''),
+              domain: 'github.com',
+              source: `GitHub (★${repo.stargazers_count ?? 0})`,
+              snippet: `${repo.description || repo.full_name}（言語: ${repo.language || 'Various'}, Stars: ${repo.stargazers_count ?? 0}）`,
+              year: repo.updated_at ? String(repo.updated_at).slice(0, 4) : '2026',
               sourceType: 'official',
             });
           }
         } catch {}
-      }
-    })(),
+      })(),
 
-    // 2. Qiita API
-    (async () => {
-      try {
-        const res = await fetch(
-          `https://qiita.com/api/v2/items?query=${encodeURIComponent(query)}&per_page=8`,
-          { signal: AbortSignal.timeout(2800) }
-        );
-        if (!res.ok) return;
-        const items = await res.json();
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            const bodySnippet = String(item.body || '')
-              .replace(/[#*`>\[\]()]/g, ' ')
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 260);
+      // 5. Hacker News Algolia Search
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&hitsPerPage=6`,
+            { signal: AbortSignal.timeout(2800) }
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          for (const hit of data.hits || []) {
+            const targetUrl = hit.url || `https://news.ycombinator.com/item?id=${hit.objectID}`;
+            const dom = extractDomain(targetUrl);
             addItem({
-              title: String(item.title || ''),
-              url: String(item.url || ''),
-              domain: 'qiita.com',
-              source: `Qiita (${item.user?.id || 'Engineer'})`,
-              snippet: bodySnippet || `${item.title} に関する実践記事・技術検証ノート。`,
-              year: item.created_at ? String(item.created_at).slice(0, 4) : '2026',
+              title: String(hit.title || ''),
+              url: targetUrl,
+              domain: dom,
+              source: `Hacker News / ${dom}`,
+              snippet: `${hit.title}（Points: ${hit.points ?? 0}, Comments: ${hit.num_comments ?? 0}）に関する議論と一次記事。`,
+              year: hit.created_at ? String(hit.created_at).slice(0, 4) : '2026',
               sourceType: 'community',
             });
           }
-        }
-      } catch {}
-    })(),
+        } catch {}
+      })(),
 
-    // 3. GitHub Repositories Search
-    (async () => {
-      try {
-        const res = await fetch(
-          `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=6`,
-          {
-            signal: AbortSignal.timeout(2800),
-            headers: { 'User-Agent': 'aistudio-build' },
+      // 6. arXiv Academic Papers API
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&max_results=6`,
+            { signal: AbortSignal.timeout(3000) }
+          );
+          if (!res.ok) return;
+          const xml = await res.text();
+          const entryRegex =
+            /<entry>[\s\S]*?<id>([\s\S]*?)<\/id>[\s\S]*?<published>([\s\S]*?)<\/published>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/entry>/g;
+          let m;
+          while ((m = entryRegex.exec(xml)) !== null) {
+            const idUrl = m[1].trim().replace('http://', 'https://');
+            const pubYear = m[2].trim().slice(0, 4) || '2026';
+            const title = m[3].replace(/\s+/g, ' ').trim();
+            const summary = m[4].replace(/\s+/g, ' ').trim().slice(0, 320);
+            addItem({
+              title,
+              url: idUrl,
+              domain: 'arxiv.org',
+              source: 'arXiv (学術論文)',
+              snippet: summary,
+              year: pubYear,
+              sourceType: 'paper',
+            });
           }
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        for (const repo of data.items || []) {
-          addItem({
-            title: `${repo.full_name} — ${repo.description ? String(repo.description).slice(0, 80) : 'GitHub Repository'}`,
-            url: String(repo.html_url || ''),
-            domain: 'github.com',
-            source: `GitHub (★${repo.stargazers_count ?? 0})`,
-            snippet: `${repo.description || repo.full_name}（言語: ${repo.language || 'Various'}, Stars: ${repo.stargazers_count ?? 0}）`,
-            year: repo.updated_at ? String(repo.updated_at).slice(0, 4) : '2026',
-            sourceType: 'official',
-          });
-        }
-      } catch {}
-    })(),
+        } catch {}
+      })(),
 
-    // 4. Hacker News Algolia Search
-    (async () => {
-      try {
-        const res = await fetch(
-          `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&hitsPerPage=8`,
-          { signal: AbortSignal.timeout(2800) }
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        for (const hit of data.hits || []) {
-          const targetUrl = hit.url || `https://news.ycombinator.com/item?id=${hit.objectID}`;
-          const dom = extractDomain(targetUrl);
-          addItem({
-            title: String(hit.title || ''),
-            url: targetUrl,
-            domain: dom,
-            source: `Hacker News / ${dom}`,
-            snippet: `${hit.title}（Points: ${hit.points ?? 0}, Comments: ${hit.num_comments ?? 0}）に関する議論と一次記事。`,
-            year: hit.created_at ? String(hit.created_at).slice(0, 4) : '2026',
-            sourceType: 'community',
-          });
-        }
-      } catch {}
-    })(),
-
-    // 5. arXiv Academic Papers API
-    (async () => {
-      try {
-        const res = await fetch(
-          `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&max_results=8`,
-          { signal: AbortSignal.timeout(3000) }
-        );
-        if (!res.ok) return;
-        const xml = await res.text();
-        const entryRegex =
-          /<entry>[\s\S]*?<id>([\s\S]*?)<\/id>[\s\S]*?<published>([\s\S]*?)<\/published>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/entry>/g;
-        let m;
-        while ((m = entryRegex.exec(xml)) !== null) {
-          const idUrl = m[1].trim().replace('http://', 'https://');
-          const pubYear = m[2].trim().slice(0, 4) || '2026';
-          const title = m[3].replace(/\s+/g, ' ').trim();
-          const summary = m[4].replace(/\s+/g, ' ').trim().slice(0, 320);
-          addItem({
-            title,
-            url: idUrl,
-            domain: 'arxiv.org',
-            source: 'arXiv (学術論文)',
-            snippet: summary,
-            year: pubYear,
-            sourceType: 'paper',
-          });
-        }
-      } catch {}
-    })(),
-
-    // 6. DuckDuckGo HTML Web Search (Official & General Web)
-    (async () => {
-      try {
-        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-        const res = await fetch(ddgUrl, {
-          signal: AbortSignal.timeout(3200),
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-            'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
-          },
-        });
-        if (!res.ok) return;
-        const html = await res.text();
-        const blockRegex =
-          /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/g;
-        let match;
-        let count = 0;
-        while ((match = blockRegex.exec(html)) !== null && count < 14) {
-          let href = match[1].replace(/&amp;/g, '&').trim();
-          if (href.includes('uddg=')) {
-            try {
-              const u = new URL(href.startsWith('//') ? `https:${href}` : href, 'https://duckduckgo.com');
-              const decoded = u.searchParams.get('uddg');
-              if (decoded) href = decoded;
-            } catch {}
-          } else if (href.startsWith('//')) {
-            href = `https:${href}`;
+      // 7. Crossref Peer-Reviewed Academic Literature API
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=5&select=DOI,URL,title,container-title,published`,
+            { signal: AbortSignal.timeout(3000) }
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          for (const item of data.message?.items || []) {
+            const rawTitle = Array.isArray(item.title) ? item.title[0] : item.title;
+            const targetUrl = String(item.URL || (item.DOI ? `https://doi.org/${item.DOI}` : ''));
+            if (!rawTitle || !targetUrl) continue;
+            const journal = Array.isArray(item['container-title'])
+              ? item['container-title'][0]
+              : 'Academic Journal';
+            const yearParts = item.published?.['date-parts']?.[0];
+            const year = yearParts?.[0] ? String(yearParts[0]) : '2026';
+            addItem({
+              title: String(rawTitle).replace(/\s+/g, ' ').trim(),
+              url: targetUrl,
+              domain: extractDomain(targetUrl),
+              source: `Crossref / ${journal || 'Paper'}`,
+              snippet: `${journal || '学術誌'} 掲載の査読論文・研究文献（DOI: ${item.DOI || targetUrl}）。`,
+              year,
+              sourceType: 'paper',
+            });
           }
-          if (!isSafeExternalUrl(href) || isGoogleSearchOrRedirectUrl(href)) continue;
+        } catch {}
+      })(),
 
-          const title = match[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-          const snippet = (match[3] || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-          if (!title) continue;
-          const dom = extractDomain(href);
-          const isOfficial =
-            dom.includes('.go.jp') ||
-            dom.includes('.gov') ||
-            dom.includes('.edu') ||
-            dom.includes('.ac.jp') ||
-            dom.includes('docs.') ||
-            dom.includes('developer.') ||
-            dom.endsWith('.org');
-          addItem({
-            title,
-            url: href,
-            domain: dom,
-            source: dom,
-            snippet: snippet || `${title} (${dom}) に関するWeb情報ページ。`,
-            year: '2026',
-            sourceType: isOfficial ? 'official' : 'benchmark',
+      // 8. DuckDuckGo HTML Web Search (Best-effort general web)
+      (async () => {
+        try {
+          const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+          const res = await fetch(ddgUrl, {
+            signal: AbortSignal.timeout(3000),
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+              'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+            },
           });
-          count++;
-        }
-      } catch {}
-    })(),
-  ];
+          if (!res.ok || res.status === 202) return;
+          const html = await res.text();
+          const blockRegex =
+            /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>)?/g;
+          let match;
+          let count = 0;
+          while ((match = blockRegex.exec(html)) !== null && count < 12) {
+            let href = match[1].replace(/&amp;/g, '&').trim();
+            if (href.includes('uddg=')) {
+              try {
+                const u = new URL(href.startsWith('//') ? `https:${href}` : href, 'https://duckduckgo.com');
+                const decoded = u.searchParams.get('uddg');
+                if (decoded) href = decoded;
+              } catch {}
+            } else if (href.startsWith('//')) {
+              href = `https:${href}`;
+            }
+            if (!isSafeExternalUrl(href) || isGoogleSearchOrRedirectUrl(href)) continue;
 
-  await Promise.allSettled(tasks);
+            const title = match[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+            const snippet = (match[3] || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+            if (!title) continue;
+            const dom = extractDomain(href);
+            const isOfficial =
+              dom.includes('.go.jp') ||
+              dom.includes('.gov') ||
+              dom.includes('.edu') ||
+              dom.includes('.ac.jp') ||
+              dom.includes('docs.') ||
+              dom.includes('developer.') ||
+              dom.endsWith('.org');
+            addItem({
+              title,
+              url: href,
+              domain: dom,
+              source: dom,
+              snippet: snippet || `${title} (${dom}) に関するWeb情報ページ。`,
+              year: '2026',
+              sourceType: isOfficial ? 'official' : 'benchmark',
+            });
+            count++;
+          }
+        } catch {}
+      })(),
+    ];
+
+    await Promise.allSettled(tasks);
+  };
+
+  await runBatch(query);
+
+  // If the original query was conversational/long and yielded very few results, retry with compact extracted keywords
+  if (results.length < 4 && compactQuery && compactQuery !== query.trim()) {
+    await runBatch(compactQuery);
+  }
+
   return results;
 }
 
@@ -585,6 +662,28 @@ export async function generateContentWithFallback(params: {
   throw lastErr || new Error('Gemini API request failed after retries.');
 }
 
+async function runDecisionsWithRetry<T>(fn: () => Promise<T>): Promise<T> {
+  let lastErr: any = null;
+  for (const delayMs of [0, 600, 1600]) {
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    try {
+      return await fn();
+    } catch (err: any) {
+      lastErr = err;
+      const msg = String(err?.message || err || '');
+      const retryable =
+        msg.includes('429') ||
+        msg.includes('503') ||
+        msg.includes('RESOURCE_EXHAUSTED') ||
+        msg.includes('UNAVAILABLE');
+      if (!retryable) throw err;
+    }
+  }
+  throw lastErr;
+}
+
 /**
  * Gemini Decisions API (`gemini-decision-1` via `decisionsAi.decisions.create`)
  * Classifies research intent, geographic relevance for Google Maps Grounding, and expertise level.
@@ -607,8 +706,9 @@ export async function classifyResearchWithDecisionApi(params: {
     clarifications: params.clarificationsText,
   });
 
-  const result = await decisionsAi.decisions.create({
-    model: 'gemini-decision-1',
+  const result = await runDecisionsWithRetry(() =>
+    decisionsAi.decisions.create({
+      model: 'gemini-decision-1',
     input: inputText,
     questions: {
       needs_maps_grounding: {
@@ -641,7 +741,8 @@ export async function classifyResearchWithDecisionApi(params: {
         },
       },
     },
-  });
+    })
+  );
 
   if (!result.answers) {
     throw new Error('Decisions API returned no answers for intent classification.');
@@ -710,11 +811,13 @@ export async function scoreSourcesWithDecisionApi(
     snippet: c.snippet.slice(0, 140),
   }));
 
-  const result = await decisionsAi.decisions.create({
-    model: 'gemini-decision-1',
-    input: JSON.stringify({ query, candidates: payloadSummary }),
-    questions,
-  });
+  const result = await runDecisionsWithRetry(() =>
+    decisionsAi.decisions.create({
+      model: 'gemini-decision-1',
+      input: JSON.stringify({ query, candidates: payloadSummary }),
+      questions,
+    })
+  );
 
   if (!result.answers) {
     throw new Error('Decisions API returned no answers for source scoring.');

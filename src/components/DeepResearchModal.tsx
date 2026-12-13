@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SearchResultCard, SupportedLanguageCode, WebSource } from '../types/search';
+import { consumeSseStream } from '../utils/sseUtils';
 import {
   Check,
   CheckCircle2,
@@ -40,12 +41,33 @@ export const DeepResearchModal: React.FC<DeepResearchModalProps> = ({
   const [sources, setSources] = useState<WebSource[]>([]);
   const [report, setReport] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (!running && initialQuery.trim()) {
+        setTopic(initialQuery);
+      }
+    } else {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setRunning(false);
+    }
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [isOpen, initialQuery]);
 
   if (!isOpen) return null;
 
   const startResearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!topic.trim() || running) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     setRunning(true);
     setSteps([]);
@@ -58,6 +80,7 @@ export const DeepResearchModal: React.FC<DeepResearchModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: topic.trim(), targetLanguage }),
+        signal: controller.signal,
       });
 
       if (!response.ok || !response.body) {
@@ -65,53 +88,47 @@ export const DeepResearchModal: React.FC<DeepResearchModalProps> = ({
         throw new Error(data.error || 'リサーチの開始に失敗しました。');
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
+      let receivedReport = false;
+      let receivedError = false;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const frames = buffer.split('\n\n');
-        buffer = frames.pop() || '';
-
-        for (const frame of frames) {
-          const eventMatch = frame.match(/^event:\s*(.+)$/m);
-          const dataMatch = frame.match(/^data:\s*(.+)$/m);
-          if (!eventMatch || !dataMatch) continue;
-
-          const eventName = eventMatch[1].trim();
-          const payload = JSON.parse(dataMatch[1]);
-
-          if (eventName === 'step') {
-            setSteps((prev) => {
-              const idx = prev.findIndex((s) => s.id === payload.id);
-              if (idx >= 0) {
-                const next = [...prev];
-                next[idx] = payload;
-                return next;
-              }
-              return [...prev, payload];
-            });
-          } else if (eventName === 'source') {
-            setSources((prev) =>
-              prev.some((s) => s.url === payload.url) ? prev : [...prev, payload]
-            );
-          } else if (eventName === 'report') {
-            setReport(payload.report || '');
-            if (Array.isArray(payload.sources)) {
-              setSources(payload.sources);
+      await consumeSseStream(response.body, ({ event, data }) => {
+        if (controller.signal.aborted) return;
+        if (event === 'step') {
+          setSteps((prev) => {
+            const idx = prev.findIndex((s) => s.id === data.id);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = data;
+              return next;
             }
-          } else if (eventName === 'error') {
-            setError(payload.message || 'リサーチ中にエラーが発生しました。');
+            return [...prev, data];
+          });
+        } else if (event === 'source') {
+          setSources((prev) =>
+            prev.some((s) => s.url === data.url) ? prev : [...prev, data]
+          );
+        } else if (event === 'report') {
+          receivedReport = true;
+          setReport(data.report || '');
+          if (Array.isArray(data.sources)) {
+            setSources(data.sources);
           }
+        } else if (event === 'error') {
+          receivedError = true;
+          setError(data.message || 'リサーチ中にエラーが発生しました。');
         }
+      });
+
+      if (!controller.signal.aborted && !receivedReport && !receivedError) {
+        setError('詳細調査ストリームが途中で終了しました。再度実行してください。');
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       setError(err?.message || '詳細調査の実行に失敗しました。');
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setRunning(false);
     }
   };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChainNode,
   ChainRelationType,
@@ -15,6 +15,7 @@ import {
   GitBranch,
   Loader2,
   Plus,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 
@@ -66,6 +67,14 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
   >([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const lastOptsRef = useRef<{
+    label: string;
+    seedCard?: SearchResultCard;
+    seedQuery?: string;
+    parentId?: string | null;
+    levelIndex: number;
+  } | null>(null);
 
   const runDiscovery = async (opts: {
     label: string;
@@ -74,27 +83,43 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
     parentId?: string | null;
     levelIndex: number;
   }) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    lastOptsRef.current = opts;
+
     setLoading(true);
     setError(null);
     try {
-      const res = await discoverChainNodes({
-        seedQuery: opts.seedQuery,
-        seedCard: opts.seedCard,
-        parentId: opts.parentId ?? null,
-        depth: opts.levelIndex + 1,
-        existingCards,
-        targetLanguage,
-      });
+      const res = await discoverChainNodes(
+        {
+          seedQuery: opts.seedQuery,
+          seedCard: opts.seedCard,
+          parentId: opts.parentId ?? null,
+          depth: opts.levelIndex + 1,
+          existingCards,
+          targetLanguage,
+        },
+        controller.signal
+      );
 
-      setChainTrail((prev) => [...prev.slice(0, opts.levelIndex), { label: opts.label, nodeId: opts.parentId ?? null }]);
+      if (controller.signal.aborted) return;
+      setChainTrail((prev) => [
+        ...prev.slice(0, opts.levelIndex),
+        { label: opts.label, nodeId: opts.parentId ?? null },
+      ]);
       setNodesByLevel((prev) => [...prev.slice(0, opts.levelIndex), res.nodes]);
       if (opts.levelIndex === 0) {
         setMatchedCards(res.matchedExistingCards || []);
       }
     } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       setError(err?.message || '芋づる式探索の実行中にエラーが発生しました。');
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setLoading(false);
+      }
     }
   };
 
@@ -114,7 +139,10 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
         levelIndex: 0,
       });
     }
-  }, [seedCard?.id, query]);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [seedCard?.id, query, targetLanguage]);
 
   const nodeToCard = (node: ChainNode): SearchResultCard => ({
     id: node.id,
@@ -197,8 +225,18 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-200">
-          {error}
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-200 flex items-center justify-between gap-3 flex-wrap">
+          <span>{error}</span>
+          {lastOptsRef.current && (
+            <button
+              type="button"
+              onClick={() => lastOptsRef.current && runDiscovery(lastOptsRef.current)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>再試行</span>
+            </button>
+          )}
         </div>
       )}
 
