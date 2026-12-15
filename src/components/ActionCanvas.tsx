@@ -13,6 +13,7 @@ import {
   downloadMarkdownFile,
   downloadPdfFromDocument,
 } from '../utils/exportUtils';
+import { getUiText } from '../utils/i18n';
 import { synthesizeCanvasReport } from '../utils/geminiClient';
 import {
   BookOpen,
@@ -22,6 +23,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Image as ImageIcon,
   Loader2,
   Pin,
   Sparkles,
@@ -29,12 +31,18 @@ import {
   X,
 } from 'lucide-react';
 
+export type DroppedCanvasPayload = SearchResultCard & {
+  imageUrl?: string;
+  thumbnailUrl?: string;
+  itemType?: CanvasItem['itemType'];
+};
+
 interface ActionCanvasProps {
   items: CanvasItem[];
   targetLanguage: SupportedLanguageCode;
   onRemoveItem: (id: string) => void;
   onClearCanvas: () => void;
-  onDropCard: (card: SearchResultCard) => void;
+  onDropCard: (card: DroppedCanvasPayload) => void;
   onOpenSavedReport: (report: ResearchReport) => void;
   isSearchActive?: boolean;
 }
@@ -48,6 +56,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
   onOpenSavedReport,
   isSearchActive = false,
 }) => {
+  const ui = getUiText(targetLanguage);
   const [isDragOver, setIsDragOver] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
@@ -71,7 +80,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
     try {
       const dataStr = e.dataTransfer.getData('application/json');
       if (dataStr) {
-        const card: SearchResultCard = JSON.parse(dataStr);
+        const card: DroppedCanvasPayload = JSON.parse(dataStr);
         onDropCard(card);
       }
     } catch {}
@@ -107,7 +116,12 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
         }
         return {
           heading: `${idx + 1}. ${item.title} (${item.source})`,
-          body: [item.snippet, ...item.keyPoints.map((kp) => `・${kp}`)]
+          body: [
+            item.snippet,
+            item.imageUrl ? `画像URL: ${item.imageUrl}` : '',
+            item.url && item.url !== '#' ? `元ページ: ${item.url}` : '',
+            ...item.keyPoints.map((kp) => `・${kp}`),
+          ]
             .filter(Boolean)
             .join('\n'),
         };
@@ -194,13 +208,13 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 font-['Outfit']">
-              <span>アクション・キャンバス</span>
+              <span>{ui.canvasTitle}</span>
               <span className="text-xs font-mono text-cyan-700 dark:text-cyan-400 tabular-nums">
                 ({items.length})
               </span>
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              調査結果の保存・見返し・統合レポートDL
+              {ui.canvasSubtitle}
             </p>
           </div>
         </div>
@@ -209,8 +223,8 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
           <button
             type="button"
             onClick={onClearCanvas}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            title="キャンバスをクリア"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            title={ui.clearAll}
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -237,15 +251,17 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
           <div className="h-full min-h-[180px] flex flex-col items-center justify-center p-6 text-center border-2 border-dashed border-slate-300 dark:border-slate-800/80 rounded-xl bg-slate-50/50 dark:bg-slate-950/40">
             <Pin className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2 rotate-45" />
             <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              調査レポート・知見をここに保存
+              {ui.canvasEmptyTitle}
             </p>
             <p className="text-[11px] text-slate-500 mt-1 max-w-[220px]">
-              「調査結果をキャンバスに保存」すると、いつでも見返したり複数調査を統合要約してMD/PDF出力できます
+              {ui.canvasEmptyDesc}
             </p>
           </div>
         ) : (
           items.map((item, idx) => {
             const isReport = Boolean(item.savedReport);
+            const isImage = item.itemType === 'image' && Boolean(item.thumbnailUrl || item.imageUrl);
+            const thumb = item.thumbnailUrl || item.imageUrl;
             return (
               <div
                 key={item.id}
@@ -253,9 +269,11 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                    {isReport && (
+                    {isReport ? (
                       <BookOpen className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
-                    )}
+                    ) : isImage ? (
+                      <ImageIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    ) : null}
                     <span className="font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
                       {idx + 1}. {item.title}
                     </span>
@@ -263,15 +281,26 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                   <button
                     type="button"
                     onClick={() => onRemoveItem(item.id)}
-                    aria-label={`${item.title}を削除`}
-                    className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 text-slate-400 hover:text-rose-500 transition-opacity p-0.5 shrink-0"
+                    aria-label={item.title}
+                    className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 text-slate-400 hover:text-rose-500 transition-opacity p-0.5 shrink-0 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
+                {isImage && thumb && (
+                  <div className="w-full h-28 rounded-lg overflow-hidden bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <img
+                      src={thumb}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+
                 <div className="text-[10px] text-slate-500 font-mono truncate">
-                  {isReport ? '保存済み調査レポート' : '出典'}: {item.source}
+                  {isReport ? ui.canvasSavedReport : isImage ? ui.canvasSavedImage : ui.canvasSavedSource}: {item.source}
                 </div>
 
                 <p className="text-slate-600 dark:text-slate-300 line-clamp-2 text-[11px] leading-relaxed">
@@ -283,10 +312,10 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenSavedReport(item.savedReport!)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-700 dark:text-cyan-400 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-700 dark:text-cyan-400 hover:underline cursor-pointer"
                     >
                       <BookOpen className="w-3 h-3" />
-                      <span>保存した調査レポートを見返す</span>
+                      <span>{ui.canvasViewReport}</span>
                     </button>
                   ) : item.url && item.url !== '#' ? (
                     <a
@@ -296,7 +325,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                       className="inline-flex items-center gap-1 text-[11px] text-cyan-700 dark:text-cyan-400 hover:underline"
                     >
                       <ExternalLink className="w-3 h-3" />
-                      <span>元サイトを開く</span>
+                      <span>{ui.canvasOpenOrigin}</span>
                     </a>
                   ) : (
                     <span />
@@ -314,7 +343,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
           type="button"
           disabled={items.length === 0 || isSynthesizing}
           onClick={handleSynthesizeUnifiedReport}
-          className="w-full py-2.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+          className="w-full py-2.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
         >
           {isSynthesizing ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -322,9 +351,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
             <Sparkles className="w-3.5 h-3.5" />
           )}
           <span>
-            {isSynthesizing
-              ? '保存データから統合要約を作成中...'
-              : '集めた調査結果から統合要約レポート作成'}
+            {isSynthesizing ? ui.canvasSynthesizing : ui.canvasSynthesizeBtn}
           </span>
         </button>
 
@@ -333,26 +360,24 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
             type="button"
             disabled={items.length === 0}
             onClick={handleExportCanvasMarkdown}
-            className="py-1.5 px-2.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-            title="キャンバス全体をMarkdown形式で保存"
+            className="py-1.5 px-2.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Markdown出力</span>
+            <span>{ui.canvasExportMd}</span>
           </button>
 
           <button
             type="button"
             disabled={items.length === 0 || isExportingPdf}
             onClick={handleExportCanvasPdf}
-            className="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-            title="キャンバス全体をPDF形式で保存"
+            className="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             {isExportingPdf ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <FileText className="w-3.5 h-3.5" />
             )}
-            <span>PDF出力</span>
+            <span>{ui.canvasExportPdf}</span>
           </button>
         </div>
       </div>
@@ -377,7 +402,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
               <button
                 type="button"
                 onClick={() => setSynthesizedReport(null)}
-                aria-label="閉じる"
+                aria-label={ui.closeContent}
                 className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="w-5 h-5" />
@@ -391,11 +416,11 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
             <div className="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => copyToClipboard(synthesizedReport.reportMarkdown, '統合要約レポート')}
+                onClick={() => copyToClipboard(synthesizedReport.reportMarkdown, ui.canvasTitle)}
                 className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5"
               >
                 <Copy className="w-3.5 h-3.5" />
-                <span>テキストコピー</span>
+                <span>Copy</span>
               </button>
 
               <div className="flex items-center gap-2">
@@ -405,7 +430,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Markdown DL</span>
+                  <span>Markdown</span>
                 </button>
                 <button
                   type="button"
@@ -418,14 +443,14 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                   ) : (
                     <FileText className="w-3.5 h-3.5" />
                   )}
-                  <span>PDF DL</span>
+                  <span>PDF</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSynthesizedReport(null)}
                   className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs"
                 >
-                  閉じる
+                  {ui.closeContent}
                 </button>
               </div>
             </div>

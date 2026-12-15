@@ -5,11 +5,17 @@ import {
   ClarificationAnswer,
   ClarificationQuestion,
   DocumentAnalysisResult,
+  ExpertiseLevel,
+  PicturesSearchResult,
+  PictureTabGroup,
   RecentSearchEntry,
+  ResearchAppendResponse,
   ResearchReport,
   SearchResultCard,
+  SitesSearchResult,
   SupportedLanguageCode,
   WebSource,
+  WordsSearchResult,
 } from '../types/search';
 import { consumeSseStream } from './sseUtils';
 import { extractApiErrorMessage, parseJsonApiResponse } from './apiResponse';
@@ -273,4 +279,80 @@ export async function runGuidedResearchStream(
   if (!signal?.aborted && !receivedTerminalEvent) {
     throw new Error('調査ストリームが途中で終了しました。通信状態を確認して再試行してください。');
   }
+}
+
+export async function searchPictures(
+  query: string,
+  targetLanguage: SupportedLanguageCode = 'ja',
+  signal?: AbortSignal
+): Promise<PicturesSearchResult> {
+  const response = await fetch('/api/pictures', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, targetLanguage }),
+    signal,
+  });
+  return parseJsonApiResponse<PicturesSearchResult>(response, '画像検索に失敗しました。');
+}
+
+export async function fetchPictureTab(
+  baseQuery: string,
+  addedKeyword: string,
+  targetLanguage: SupportedLanguageCode = 'ja'
+): Promise<PictureTabGroup> {
+  const response = await fetch('/api/pictures/tab', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ baseQuery, addedKeyword, targetLanguage }),
+  });
+  const data = await parseJsonApiResponse<{ tab: PictureTabGroup }>(
+    response,
+    '追加キーワードタブの取得に失敗しました。'
+  );
+  return data.tab;
+}
+
+export async function lookupWords(
+  query: string,
+  targetLanguage: SupportedLanguageCode = 'ja',
+  signal?: AbortSignal
+): Promise<WordsSearchResult> {
+  const response = await fetch('/api/words', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, targetLanguage }),
+    signal,
+  });
+  return parseJsonApiResponse<WordsSearchResult>(response, '単語・用語の検索に失敗しました。');
+}
+
+export async function searchSites(
+  query: string,
+  targetLanguage: SupportedLanguageCode = 'ja',
+  signal?: AbortSignal
+): Promise<SitesSearchResult> {
+  const response = await fetch('/api/sites', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, targetLanguage }),
+    signal,
+  });
+  return parseJsonApiResponse<SitesSearchResult>(response, 'サイト検索に失敗しました。');
+}
+
+export async function appendResearchToReport(payload: {
+  followUpQuery: string;
+  baseQuery: string;
+  expertiseLevel: ExpertiseLevel;
+  targetLanguage: SupportedLanguageCode;
+}): Promise<ResearchAppendResponse> {
+  const response = await fetch('/api/research-append', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonApiResponse<ResearchAppendResponse>(
+    response,
+    '追加調査とレポート追記に失敗しました。'
+  );
 }

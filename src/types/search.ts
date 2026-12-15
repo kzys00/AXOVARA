@@ -5,7 +5,7 @@ export type LensType =
   | 'critical'
   | 'beginner';
 
-export type ViewType = 'report' | 'citations' | 'chain';
+export type ViewType = 'report' | 'citations' | 'chain' | 'consult';
 
 export type ComparisonTab =
   | 'all'
@@ -15,9 +15,90 @@ export type ComparisonTab =
 
 export type SupportedLanguageCode = 'ja' | 'en' | 'zh' | 'ko' | 'es' | 'fr' | 'de';
 
+export type AppMode = 'research' | 'pictures' | 'words' | 'sites';
+
 export type ExpertiseLevel = 'beginner' | 'intermediate' | 'expert';
 
 export type ResearchStage = 'home' | 'clarifying' | 'investigating' | 'results';
+
+export interface AttachedFileItem {
+  id: string;
+  fileName: string;
+  fileContext: string;
+  fileType: 'audio' | 'document';
+  addedAt: number;
+}
+
+export interface PictureItem {
+  id: string;
+  title: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  domain: string;
+  width?: number;
+  height?: number;
+  license?: string;
+}
+
+export interface PictureTabGroup {
+  id: string;
+  label: string;
+  addedKeyword: string;
+  query: string;
+  images: PictureItem[];
+}
+
+export interface PicturesSearchResult {
+  query: string;
+  tabs: PictureTabGroup[];
+}
+
+export interface WordCitation {
+  title: string;
+  url: string;
+  domain: string;
+  excerpt: string;
+}
+
+export interface WordExample {
+  sentence: string;
+  translation?: string;
+}
+
+export interface WordEntry {
+  id: string;
+  word: string;
+  readingOrPartOfSpeech: string;
+  phonetics: string;
+  meaning: string;
+  detailedMeanings?: string[];
+  examples: WordExample[];
+  citations: WordCitation[];
+  relatedWords: string[];
+}
+
+export interface WordsSearchResult {
+  query: string;
+  entries: WordEntry[];
+}
+
+export interface SiteSearchItem {
+  id: string;
+  siteName: string;
+  title: string;
+  url: string;
+  domain: string;
+  excerpt: string;
+  matchedKeywords: string[];
+}
+
+export interface SitesSearchResult {
+  query: string;
+  items: SiteSearchItem[];
+  totalNote?: string;
+}
 
 export interface SearchResultCard {
   id: string;
@@ -119,6 +200,13 @@ export interface ResearchReport {
   createdAt: number;
 }
 
+export interface ResearchAppendResponse {
+  section: ReportSection;
+  citations: CitationItem[];
+  figures: ReportFigure[];
+  glossary: GlossaryTerm[];
+}
+
 export interface RecentSearchEntry {
   id: string;
   query: string;
@@ -137,9 +225,11 @@ export interface CanvasItem {
   lens: LensType[];
   tags: string[];
   url?: string;
+  imageUrl?: string;
+  thumbnailUrl?: string;
   userNotes?: string;
   addedAt: number;
-  itemType?: 'card' | 'report' | 'synthesis';
+  itemType?: 'card' | 'report' | 'synthesis' | 'image';
   savedReport?: ResearchReport;
 }
 

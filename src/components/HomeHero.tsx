@@ -1,24 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  FileAudio,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   Loader2,
   MapPin,
   Mic,
   MicOff,
   Microscope,
-  Paperclip,
+  Plus,
   RefreshCw,
   Search,
   Sparkles,
-  Upload,
+  Trash2,
   X,
 } from 'lucide-react';
-import { RecentSearchEntry, SupportedLanguageCode } from '../types/search';
-import { SAMPLE_QUERIES } from '../data/mockData';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AppMode,
+  AttachedFileItem,
+  RecentSearchEntry,
+  SupportedLanguageCode,
+} from '../types/search';
 import { getUiText } from '../utils/i18n';
+import { APP_MODE_CONFIG } from '../utils/modeConfig';
+import { AxovaraLogoSwitcher } from './AxovaraLogoSwitcher';
 import { analyzeUploadedDocument, transcribeAudioFile } from '../utils/geminiClient';
 import {
   createResumedAudioContext,
@@ -27,13 +38,17 @@ import {
 } from '../utils/audioUtils';
 
 interface HomeHeroProps {
+  appMode: AppMode;
+  modeDirection: 1 | -1;
+  onStepMode: (step: 1 | -1) => void;
+  onSelectMode: (mode: AppMode) => void;
   query: string;
   onQueryChange: (q: string) => void;
   targetLanguage: SupportedLanguageCode;
-  attachedFileName: string;
-  attachedFileContext: string;
-  onAttachFile: (fileName: string, fileContext: string) => void;
-  onClearAttachedFile: () => void;
+  attachedFiles: AttachedFileItem[];
+  onAddAttachedFile: (file: AttachedFileItem) => void;
+  onRemoveAttachedFile: (id: string) => void;
+  onClearAttachedFiles: () => void;
   recentSearches: RecentSearchEntry[];
   recentUpdatedAt: string;
   isRefreshingRecent: boolean;
@@ -50,14 +65,151 @@ interface HomeHeroProps {
 
 const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.webm', '.m4a', '.ogg', '.aac', '.flac'];
 
+const HERO_LOCAL_STRINGS: Record<
+  SupportedLanguageCode,
+  {
+    locale: string;
+    clearInput: string;
+    locationTitle: string;
+    listeningPrefix: string;
+    recordingHint: string;
+    transcribingAudio: string;
+    noSummaryAvailable: string;
+    refreshNow: string;
+    filesCountSuffix: string;
+    micUnavailable: string;
+    micPermissionDenied: string;
+    transcribeFailed: string;
+    liveTranscribeFailed: string;
+    fileAnalyzeFailed: string;
+  }
+> = {
+  ja: {
+    locale: 'ja-JP',
+    clearInput: '入力内容を消去',
+    locationTitle: '地図・周辺情報調査に現在地を利用',
+    listeningPrefix: '聞き取り中:',
+    recordingHint: '録音中...（「文字起こし停止」で自動変換します）',
+    transcribingAudio: '録音音声を文字起こし中...',
+    noSummaryAvailable: '内容の要約データはありません。',
+    refreshNow: '今すぐ更新',
+    filesCountSuffix: '件',
+    micUnavailable: 'このブラウザ環境ではマイク入力が利用できません。',
+    micPermissionDenied: 'マイクの使用が許可されていません。',
+    transcribeFailed: '音声の文字起こしに失敗しました。',
+    liveTranscribeFailed: 'リアルタイム文字起こしに失敗しました。',
+    fileAnalyzeFailed: 'アップロードファイルの解析に失敗しました。',
+  },
+  en: {
+    locale: 'en-US',
+    clearInput: 'Clear input',
+    locationTitle: 'Use current location for maps & local research',
+    listeningPrefix: 'Listening:',
+    recordingHint: 'Recording... (Click "Stop Dictation" to transcribe)',
+    transcribingAudio: 'Transcribing recorded audio...',
+    noSummaryAvailable: 'No summary preview available.',
+    refreshNow: 'Refresh now',
+    filesCountSuffix: '',
+    micUnavailable: 'Microphone input is unavailable in this browser.',
+    micPermissionDenied: 'Microphone permission was denied.',
+    transcribeFailed: 'Audio transcription failed.',
+    liveTranscribeFailed: 'Live transcription failed.',
+    fileAnalyzeFailed: 'Failed to analyze uploaded file.',
+  },
+  zh: {
+    locale: 'zh-CN',
+    clearInput: '清除输入',
+    locationTitle: '使用当前位置进行地图与本地调研',
+    listeningPrefix: '正在聆听:',
+    recordingHint: '正在录音...（点击“停止录音”自动转写）',
+    transcribingAudio: '正在转写录音...',
+    noSummaryAvailable: '暂无内容摘要。',
+    refreshNow: '立即更新',
+    filesCountSuffix: '个',
+    micUnavailable: '当前浏览器不支持麦克风输入。',
+    micPermissionDenied: '未授予麦克风权限。',
+    transcribeFailed: '音频转写失败。',
+    liveTranscribeFailed: '实时转写失败。',
+    fileAnalyzeFailed: '上传文件解析失败。',
+  },
+  ko: {
+    locale: 'ko-KR',
+    clearInput: '입력 지우기',
+    locationTitle: '지도 및 주변 정보 조사에 현재 위치 사용',
+    listeningPrefix: '듣는 중:',
+    recordingHint: '녹음 중... ("녹음 중지"를 누르면 자동 변환됩니다)',
+    transcribingAudio: '녹음 음성을 텍스트로 변환 중...',
+    noSummaryAvailable: '요약 데이터가 없습니다.',
+    refreshNow: '지금 새로고침',
+    filesCountSuffix: '개',
+    micUnavailable: '이 브라우저에서는 마이크 입력을 사용할 수 없습니다.',
+    micPermissionDenied: '마이크 사용 권한이 허용되지 않았습니다.',
+    transcribeFailed: '음성 변환에 실패했습니다.',
+    liveTranscribeFailed: '실시간 음성 변환에 실패했습니다.',
+    fileAnalyzeFailed: '업로드한 파일 분석에 실패했습니다.',
+  },
+  es: {
+    locale: 'es-ES',
+    clearInput: 'Borrar texto',
+    locationTitle: 'Usar ubicación actual para mapas e info local',
+    listeningPrefix: 'Escuchando:',
+    recordingHint: 'Grabando... (Pulsa "Detener voz" para transcribir)',
+    transcribingAudio: 'Transcribiendo audio...',
+    noSummaryAvailable: 'Sin resumen disponible.',
+    refreshNow: 'Actualizar ahora',
+    filesCountSuffix: '',
+    micUnavailable: 'El micrófono no está disponible en este navegador.',
+    micPermissionDenied: 'Permiso de micrófono denegado.',
+    transcribeFailed: 'Error al transcribir audio.',
+    liveTranscribeFailed: 'Error en transcripción en vivo.',
+    fileAnalyzeFailed: 'Error al analizar el archivo.',
+  },
+  fr: {
+    locale: 'fr-FR',
+    clearInput: 'Effacer',
+    locationTitle: 'Utiliser la position actuelle pour les cartes',
+    listeningPrefix: 'Écoute :',
+    recordingHint: 'Enregistrement... (Cliquez sur "Arrêter" pour transcrire)',
+    transcribingAudio: 'Transcription en cours...',
+    noSummaryAvailable: 'Aucun aperçu disponible.',
+    refreshNow: 'Actualiser',
+    filesCountSuffix: '',
+    micUnavailable: 'Le microphone n’est pas disponible dans ce navigateur.',
+    micPermissionDenied: 'Autorisation du microphone refusée.',
+    transcribeFailed: 'Échec de la transcription audio.',
+    liveTranscribeFailed: 'Échec de la transcription en direct.',
+    fileAnalyzeFailed: 'Échec de l’analyse du fichier.',
+  },
+  de: {
+    locale: 'de-DE',
+    clearInput: 'Eingabe löschen',
+    locationTitle: 'Aktuellen Standort für Karten nutzen',
+    listeningPrefix: 'Hört zu:',
+    recordingHint: 'Aufnahme... (Klicken Sie "Stoppen" zur Transkription)',
+    transcribingAudio: 'Audio wird transkribiert...',
+    noSummaryAvailable: 'Keine Zusammenfassung verfügbar.',
+    refreshNow: 'Jetzt aktualisieren',
+    filesCountSuffix: '',
+    micUnavailable: 'Mikrofon wird in diesem Browser nicht unterstützt.',
+    micPermissionDenied: 'Mikrofonberechtigung verweigert.',
+    transcribeFailed: 'Audiotranskription fehlgeschlagen.',
+    liveTranscribeFailed: 'Live-Transkription fehlgeschlagen.',
+    fileAnalyzeFailed: 'Dateianalyse fehlgeschlagen.',
+  },
+};
+
 export const HomeHero: React.FC<HomeHeroProps> = ({
+  appMode,
+  modeDirection,
+  onStepMode,
+  onSelectMode,
   query,
   onQueryChange,
   targetLanguage,
-  attachedFileName,
-  attachedFileContext,
-  onAttachFile,
-  onClearAttachedFile,
+  attachedFiles,
+  onAddAttachedFile,
+  onRemoveAttachedFile,
+  onClearAttachedFiles,
   recentSearches,
   recentUpdatedAt,
   isRefreshingRecent,
@@ -72,10 +224,13 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
   onOpenDocsModal,
 }) => {
   const ui = getUiText(targetLanguage);
+  const heroTxt = HERO_LOCAL_STRINGS[targetLanguage] || HERO_LOCAL_STRINGS.ja;
+  const modeCfg = APP_MODE_CONFIG[appMode];
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [isProcessingFile, setIsProcessingFile] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [expandedFileId, setExpandedFileId] = useState<string | null>(null);
 
   // Live microphone transcription state (/ws/live-transcribe)
   const [isRecording, setIsRecording] = useState(false);
@@ -154,7 +309,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     }
 
     setIsTranscribingFallback(true);
-    setInterimTranscript('録音音声を文字起こし中...');
+    setInterimTranscript(heroTxt.transcribingAudio);
 
     return new Promise((resolve) => {
       recorder.onstop = async () => {
@@ -184,7 +339,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
           setInterimTranscript('');
           resolve(merged);
         } catch (err: any) {
-          setMicError(err?.message || '音声の文字起こしに失敗しました。');
+          setMicError(err?.message || heroTxt.transcribeFailed);
           setInterimTranscript('');
           resolve(latestQueryRef.current.trim());
         } finally {
@@ -241,7 +396,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('このブラウザ環境ではマイク入力が利用できません。');
+        throw new Error(heroTxt.micUnavailable);
       }
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -316,7 +471,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
             }
             setInterimTranscript('');
           } else if (msg.type === 'error') {
-            setMicError(msg.message || 'リアルタイム文字起こしに失敗しました。');
+            setMicError(msg.message || heroTxt.liveTranscribeFailed);
             stopLiveTranscribe(false);
           } else if (msg.type === 'closed') {
             cleanupTranscribeMedia(false);
@@ -351,7 +506,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
           mediaRecorderRef.current = recorder;
           setIsHttpFallbackRecording(true);
           setIsRecording(true);
-          setInterimTranscript('録音中...（「文字起こし停止」で自動変換します）');
+          setInterimTranscript(heroTxt.recordingHint);
           return true;
         } catch {
           return false;
@@ -366,7 +521,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
           fallbackActivated = startHttpRecorderFallback();
           if (fallbackActivated) return;
         }
-        setMicError('音声文字起こし接続に失敗しました。マイク権限をご確認ください。');
+        setMicError(heroTxt.liveTranscribeFailed);
         cleanupTranscribeMedia(false);
       };
 
@@ -381,40 +536,58 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     } catch (err: any) {
       if (token !== transcribeTokenRef.current) return;
       cleanupTranscribeMedia(true);
-      setMicError(err?.message || 'マイクの使用が許可されていません。');
+      setMicError(err?.message || heroTxt.micPermissionDenied);
     }
   };
 
   const handleInlineFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const selectedFiles = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (selectedFiles.length === 0) return;
 
     setIsProcessingFile(true);
     setFileError(null);
     try {
-      const lower = file.name.toLowerCase();
-      const isAudio =
-        file.type.startsWith('audio/') || AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
+      for (const file of selectedFiles) {
+        const lower = file.name.toLowerCase();
+        const isAudio =
+          file.type.startsWith('audio/') || AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 
-      if (isAudio) {
-        const res = await transcribeAudioFile(file, targetLanguage);
-        onAttachFile(res.fileName, res.transcript);
-        if (!query.trim() && res.transcript) {
-          onQueryChange(res.transcript.slice(0, 180));
+        if (isAudio) {
+          const res = await transcribeAudioFile(file, targetLanguage);
+          const id = `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          onAddAttachedFile({
+            id,
+            fileName: res.fileName,
+            fileContext: res.transcript,
+            fileType: 'audio',
+            addedAt: Date.now(),
+          });
+          setExpandedFileId(id);
+          if (!query.trim() && res.transcript) {
+            onQueryChange(res.transcript.slice(0, 180));
+          }
+        } else {
+          const res = await analyzeUploadedDocument(file, query.trim(), targetLanguage);
+          const contextText = [
+            res.summary,
+            ...res.keyPoints.slice(0, 5).map((kp) => `${kp.location}: ${kp.point}`),
+          ]
+            .filter(Boolean)
+            .join('\n');
+          const id = `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          onAddAttachedFile({
+            id,
+            fileName: res.fileName,
+            fileContext: contextText,
+            fileType: 'document',
+            addedAt: Date.now(),
+          });
+          setExpandedFileId(id);
         }
-      } else {
-        const res = await analyzeUploadedDocument(file, query.trim(), targetLanguage);
-        const contextText = [
-          res.summary,
-          ...res.keyPoints.slice(0, 5).map((kp) => `${kp.location}: ${kp.point}`),
-        ]
-          .filter(Boolean)
-          .join('\n');
-        onAttachFile(res.fileName, contextText);
       }
     } catch (err: any) {
-      setFileError(err?.message || 'アップロードファイルの解析に失敗しました。');
+      setFileError(err?.message || heroTxt.fileAnalyzeFailed);
     } finally {
       setIsProcessingFile(false);
     }
@@ -447,49 +620,83 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     if (!iso) return '';
     try {
       const d = new Date(iso);
-      return d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+      return d.toLocaleTimeString(heroTxt.locale, { hour: '2-digit', minute: '2-digit' });
     } catch {
       return '';
     }
   };
 
+  const modeHelperNote = modeCfg.helperNote[targetLanguage] || modeCfg.helperNote.ja;
+  const localizedSampleQueries = modeCfg.sampleQueries[targetLanguage] || modeCfg.sampleQueries.ja;
+
   return (
     <div className="space-y-8 py-4 sm:py-6">
-      {/* Centered Brand Hero & Step 1 Input */}
+      {/* Centered Brand Hero & Animated Menu Switcher */}
       <div className="flex flex-col items-center text-center space-y-5 pt-2">
-        <div className="flex items-center gap-3">
-          <img
-            src="/assets/aistudio/Aether_Logo_a783cb4f.svg"
-            alt="Axovara Logo"
-            className="w-14 h-14 object-contain"
-          />
-          <div className="text-left">
-            <div className="flex items-center gap-2">
-              <h1 className="text-3xl sm:text-4xl font-black tracking-wide text-slate-900 dark:text-white font-['Outfit']">
-                AXOVARA
-              </h1>
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
-                {ui.betaBadge}
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              {ui.tagline}
-            </p>
-          </div>
+        <AxovaraLogoSwitcher
+          mode={appMode}
+          direction={modeDirection}
+          onStepMode={onStepMode}
+          onSelectMode={onSelectMode}
+          variant="hero"
+          betaBadge={ui.betaBadge}
+        />
+
+        <div className="min-h-[2.5rem] flex items-center justify-center max-w-2xl px-2">
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={appMode}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed"
+            >
+              {modeCfg.subtitle[targetLanguage] || modeCfg.subtitle.ja}
+            </motion.p>
+          </AnimatePresence>
         </div>
 
-        {/* Main Step-1 Research Box (Supports File Upload + Voice Transcription + Topic Prompt) */}
+        {/* Main Step-1 Search Box (Left File Upload Button + Search Bar + Below File List) */}
         <div className="w-full max-w-2xl space-y-3">
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 focus-within:border-cyan-500 shadow-lg shadow-slate-200/60 dark:shadow-slate-950/40 transition-colors overflow-hidden">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.mp3,.wav,.webm,.m4a,.ogg"
+            onChange={handleInlineFileUpload}
+            className="hidden"
+          />
+
+          <div
+            className={`rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 ${modeCfg.focusBorder} shadow-lg shadow-slate-200/60 dark:shadow-slate-950/40 transition-colors overflow-hidden`}
+          >
             <div className="relative flex items-center">
-              <Search className="w-5 h-5 text-slate-400 absolute left-4 pointer-events-none" />
+              {/* Left-side File Upload Button */}
+              <button
+                type="button"
+                disabled={isProcessingFile}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={ui.addFileShort}
+                title={ui.uploadFileTooltip}
+                className="ml-2.5 p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isProcessingFile ? (
+                  <Loader2 className={`w-4 h-4 animate-spin ${modeCfg.accentText}`} />
+                ) : (
+                  <Plus className={`w-4 h-4 ${modeCfg.accentText}`} />
+                )}
+              </button>
+
+              <Search className="w-4 h-4 text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
+
               <input
                 type="text"
                 value={query}
                 onChange={(e) => onQueryChange(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder={ui.searchPlaceholder}
-                className="w-full pl-12 pr-36 py-4 bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 text-sm sm:text-base focus:outline-none"
+                placeholder={modeCfg.placeholder[targetLanguage] || modeCfg.placeholder.ja}
+                className="w-full pl-2.5 pr-36 py-4 bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 text-sm sm:text-base focus:outline-none"
                 autoFocus
               />
 
@@ -498,7 +705,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                   <button
                     type="button"
                     onClick={() => onQueryChange('')}
-                    aria-label="入力内容を消去"
+                    aria-label={heroTxt.clearInput}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                   >
                     <X className="w-4 h-4" />
@@ -507,44 +714,32 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
                 <button
                   type="button"
-                  disabled={isBusy || (!query.trim() && !interimTranscript.trim() && !isHttpFallbackRecording) || isProcessingFile || isTranscribingFallback}
+                  disabled={
+                    isBusy ||
+                    (!query.trim() && !interimTranscript.trim() && !isHttpFallbackRecording) ||
+                    isProcessingFile ||
+                    isTranscribingFallback
+                  }
                   onClick={handleSubmitQuery}
-                  className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
+                  className={`px-4 py-2 rounded-xl ${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
                 >
                   {isBusy ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
                     <Sparkles className="w-3.5 h-3.5" />
                   )}
-                  <span>{isBusy ? ui.searching : ui.searchAction}</span>
+                  <span>
+                    {isBusy
+                      ? ui.searching
+                      : modeCfg.actionLabel[targetLanguage] || modeCfg.actionLabel.ja}
+                  </span>
                 </button>
               </div>
             </div>
 
-            {/* Step 1 Input Action Strip: Upload Docs/Audio, Live Mic Dictation, Location */}
+            {/* Action Strip */}
             <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-2 flex-wrap text-xs">
               <div className="flex items-center gap-2 flex-wrap">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.mp3,.wav,.webm,.m4a,.ogg"
-                  onChange={handleInlineFileUpload}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={isProcessingFile}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-cyan-500 text-slate-700 dark:text-slate-200 font-medium whitespace-nowrap shrink-0 transition-colors"
-                >
-                  {isProcessingFile ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-600" />
-                  ) : (
-                    <Upload className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-                  )}
-                  <span>{isProcessingFile ? '読み込み中...' : '資料・音声を添付'}</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={toggleLiveTranscribe}
@@ -557,28 +752,30 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                   {isRecording ? (
                     <MicOff className="w-3.5 h-3.5 animate-pulse" />
                   ) : (
-                    <Mic className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                    <Mic className={`w-3.5 h-3.5 ${modeCfg.accentText}`} />
                   )}
-                  <span>{isRecording ? '文字起こし停止' : '音声で入力'}</span>
+                  <span>{isRecording ? ui.stopVoiceInput : ui.voiceInput}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={onToggleLocation}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    useLocation
-                      ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-500 text-cyan-700 dark:text-cyan-300'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-cyan-500 text-slate-600 dark:text-slate-400'
-                  }`}
-                  title="地図・周辺情報調査に現在地を利用"
-                >
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{useLocation ? locationLabel || '現在地連携 ON' : '現在地連携'}</span>
-                </button>
+                {appMode === 'research' && (
+                  <button
+                    type="button"
+                    onClick={onToggleLocation}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      useLocation
+                        ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-500 text-cyan-700 dark:text-cyan-300'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-cyan-500 text-slate-600 dark:text-slate-400'
+                    }`}
+                    title={heroTxt.locationTitle}
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>{useLocation ? locationLabel || ui.locationActive : ui.locationLink}</span>
+                  </button>
+                )}
               </div>
 
-              <span className="text-[11px] text-slate-400 hidden sm:inline">
-                次にAIが最大7問で方向性・専門度を確認します
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline">
+                {modeHelperNote}
               </span>
             </div>
           </div>
@@ -586,32 +783,93 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
           {/* Live interim speech indicator */}
           {interimTranscript && (
             <div className="text-left px-3.5 py-2 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800 text-xs text-cyan-800 dark:text-cyan-200">
-              聞き取り中: {interimTranscript}
+              {heroTxt.listeningPrefix} {interimTranscript}
             </div>
           )}
 
-          {/* Attached File / Audio Context Banner */}
-          {attachedFileName && (
-            <div className="text-left p-3 rounded-xl bg-white dark:bg-slate-900 border border-cyan-300 dark:border-cyan-800 flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2 min-w-0">
-                <Paperclip className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                    添付済み: {attachedFileName}
-                  </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
-                    {attachedFileContext}
-                  </p>
+          {/* Attached Files List Directly Below Search Bar */}
+          {attachedFiles.length > 0 && (
+            <div className="text-left p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+                  <FolderOpen className={`w-4 h-4 ${modeCfg.accentText}`} />
+                  <span>
+                    {ui.attachedFilesHeading} ({attachedFiles.length}
+                    {heroTxt.filesCountSuffix})
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isProcessingFile}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{ui.addFileShort}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearAttachedFiles}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-500 hover:text-rose-500 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{ui.clearAll}</span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onClearAttachedFile}
-                aria-label="添付資料を削除"
-                className="p-1 rounded-md text-slate-400 hover:text-rose-500"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <ul className="space-y-2">
+                {attachedFiles.map((file) => {
+                  const isExpanded = expandedFileId === file.id;
+                  return (
+                    <li
+                      key={file.id}
+                      className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 overflow-hidden"
+                    >
+                      <div className="px-3 py-2 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedFileId(isExpanded ? null : file.id)}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          {file.fileType === 'audio' ? (
+                            <FileAudio className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                          )}
+                          <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {file.fileName}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                            <span>{isExpanded ? ui.closeContent : ui.viewContent}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onRemoveAttachedFile(file.id)}
+                          aria-label={file.fileName}
+                          className="p-1 rounded-md text-slate-400 hover:text-rose-500 shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="px-3 pb-3 pt-2 border-t border-slate-200/70 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed max-h-48 overflow-y-auto bg-white/60 dark:bg-slate-900/40">
+                          {file.fileContext || heroTxt.noSummaryAvailable}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
 
@@ -621,14 +879,14 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
             </div>
           )}
 
-          {/* Sample Queries */}
+          {/* Mode-Specific Sample Queries */}
           <div className="flex items-center justify-center flex-wrap gap-2 text-xs">
-            {SAMPLE_QUERIES.map((sq, i) => (
+            {localizedSampleQueries.map((sq, i) => (
               <button
-                key={i}
+                key={`${appMode}-${targetLanguage}-${i}`}
                 type="button"
                 onClick={() => onStartFlow(sq)}
-                className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-cyan-400 transition-colors"
+                className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-slate-400 transition-colors cursor-pointer"
               >
                 {sq}
               </button>
@@ -654,9 +912,9 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                     type="button"
                     onClick={onRefreshRecent}
                     disabled={isRefreshingRecent}
-                    aria-label="最近の検索を更新"
+                    aria-label={heroTxt.refreshNow}
                     className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors"
-                    title="今すぐ更新"
+                    title={heroTxt.refreshNow}
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${isRefreshingRecent ? 'animate-spin' : ''}`}
@@ -700,10 +958,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         >
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
             <Mic className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-            <span>音声対話＆同時通訳</span>
+            <span>{ui.shortcutVoiceTitle}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            声で会話して調査テーマを探索、またはリアルタイム音声翻訳
+            {ui.shortcutVoiceDesc}
           </p>
         </button>
 
@@ -714,10 +972,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         >
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
             <Microscope className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-            <span>自律型詳細リサーチ</span>
+            <span>{ui.shortcutResearchTitle}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            複数視点でWeb一次情報を自動調査し出典付きレポート生成
+            {ui.shortcutResearchDesc}
           </p>
         </button>
 
@@ -728,10 +986,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         >
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
             <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>資料・音声ファイル読解</span>
+            <span>{ui.shortcutDocsTitle}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            PDF・Office資料・音声録音から根拠付きで文字起こし＆要約
+            {ui.shortcutDocsDesc}
           </p>
         </button>
       </div>

@@ -29,26 +29,215 @@ interface ChainDiscoveryViewProps {
   onSummarizeCard: (card: SearchResultCard) => void;
 }
 
-const RELATION_META: Record<
-  ChainRelationType,
-  { label: string; colorClass: string }
+const CHAIN_UI: Record<
+  SupportedLanguageCode,
+  {
+    headerTitle: string;
+    headerHint: string;
+    trailLabel: string;
+    trailRoot: string;
+    trailLevelPrefix: string;
+    semanticMatchTitle: string;
+    retry: string;
+    stepPrefix: string;
+    stepSuffix: string;
+    similarityLabel: string;
+    reasonLabel: string;
+    digHere: string;
+    summaryBtn: string;
+    addedBtn: string;
+    canvasBtn: string;
+    loadingMsg: string;
+    errorMsg: string;
+    relations: Record<ChainRelationType, string>;
+  }
 > = {
-  deep_dive: {
-    label: '深掘り・詳細',
-    colorClass: 'text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800',
+  ja: {
+    headerTitle: '芋づる式データ探索（連鎖ディスカバリー × 意味類似度ランキング）',
+    headerHint: 'カードをクリックして次の関連リンクへ連鎖探索',
+    trailLabel: '探索経路:',
+    trailRoot: '起点: ',
+    trailLevelPrefix: '階層',
+    semanticMatchTitle: '意味ベクトル一致（既存検索結果から関連度の高いページ）',
+    retry: '再試行',
+    stepPrefix: '第 ',
+    stepSuffix: ' 連鎖ステップ',
+    similarityLabel: '関連度',
+    reasonLabel: '繋がり:',
+    digHere: 'ここから掘る',
+    summaryBtn: '根拠要約',
+    addedBtn: '追加済',
+    canvasBtn: 'キャンバス',
+    loadingMsg: 'Web検索と意味ベクトル（gemini-embedding-2）で関連知識を芋づる式に取得中...',
+    errorMsg: '芋づる式探索の実行中にエラーが発生しました。',
+    relations: {
+      deep_dive: '深掘り・詳細',
+      prerequisite: '前提・背景',
+      application: '応用・派生',
+      counterpoint: '代替・課題',
+    },
   },
-  prerequisite: {
-    label: '前提・背景',
-    colorClass: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800',
+  en: {
+    headerTitle: 'Chain Discovery (Semantic Similarity Exploration)',
+    headerHint: 'Click any card to follow connected concepts',
+    trailLabel: 'Path:',
+    trailRoot: 'Origin: ',
+    trailLevelPrefix: 'Step ',
+    semanticMatchTitle: 'Semantic Vector Matches from Existing Results',
+    retry: 'Retry',
+    stepPrefix: 'Chain Step ',
+    stepSuffix: '',
+    similarityLabel: 'Relevance',
+    reasonLabel: 'Connection:',
+    digHere: 'Explore Next',
+    summaryBtn: 'Summary',
+    addedBtn: 'Saved',
+    canvasBtn: 'Canvas',
+    loadingMsg: 'Discovering connected references via web search & semantic embeddings...',
+    errorMsg: 'Failed to run chain discovery.',
+    relations: {
+      deep_dive: 'Deep Dive',
+      prerequisite: 'Background',
+      application: 'Application',
+      counterpoint: 'Counterpoint',
+    },
   },
-  application: {
-    label: '応用・派生',
-    colorClass: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800',
+  zh: {
+    headerTitle: '顺藤摸瓜知识探索（语义关联链路）',
+    headerHint: '点击任意卡片继续沿关联线索深入探索',
+    trailLabel: '探索路径:',
+    trailRoot: '起点: ',
+    trailLevelPrefix: '第 ',
+    semanticMatchTitle: '语义向量匹配（高相关已有页面）',
+    retry: '重试',
+    stepPrefix: '第 ',
+    stepSuffix: ' 步关联结果',
+    similarityLabel: '相关度',
+    reasonLabel: '关联:',
+    digHere: '继续深挖',
+    summaryBtn: '循证摘要',
+    addedBtn: '已保存',
+    canvasBtn: '画布',
+    loadingMsg: '正在通过网页搜索与语义向量收集关联线索...',
+    errorMsg: '链式探索执行失败。',
+    relations: {
+      deep_dive: '深入细节',
+      prerequisite: '前置背景',
+      application: '应用延伸',
+      counterpoint: '替代与局限',
+    },
   },
-  counterpoint: {
-    label: '代替・課題',
-    colorClass: 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800',
+  ko: {
+    headerTitle: '연쇄 지식 탐색 (의미 유사도 기반 연결)',
+    headerHint: '카드를 눌러 연결된 다음 자료로 이어서 탐색하세요',
+    trailLabel: '탐색 경로:',
+    trailRoot: '시작: ',
+    trailLevelPrefix: '단계 ',
+    semanticMatchTitle: '의미 벡터 일치 페이지',
+    retry: '다시 시도',
+    stepPrefix: '연쇄 단계 ',
+    stepSuffix: '',
+    similarityLabel: '관련도',
+    reasonLabel: '연결 근거:',
+    digHere: '여기서 더 파기',
+    summaryBtn: '근거 요약',
+    addedBtn: '저장됨',
+    canvasBtn: '캔버스',
+    loadingMsg: '웹 검색과 의미 임베딩으로 연관 자료를 수집 중입니다...',
+    errorMsg: '연쇄 탐색 중 오류가 발생했습니다.',
+    relations: {
+      deep_dive: '심층 상세',
+      prerequisite: '배경 지식',
+      application: '응용·확장',
+      counterpoint: '대안·한계',
+    },
   },
+  es: {
+    headerTitle: 'Exploración en Cadena (Similitud Semántica)',
+    headerHint: 'Pulsa cualquier tarjeta para seguir enlaces relacionados',
+    trailLabel: 'Ruta:',
+    trailRoot: 'Origen: ',
+    trailLevelPrefix: 'Nivel ',
+    semanticMatchTitle: 'Coincidencias semánticas vectoriales',
+    retry: 'Reintentar',
+    stepPrefix: 'Paso ',
+    stepSuffix: '',
+    similarityLabel: 'Relevancia',
+    reasonLabel: 'Conexión:',
+    digHere: 'Seguir cadena',
+    summaryBtn: 'Resumen',
+    addedBtn: 'Guardado',
+    canvasBtn: 'Lienzo',
+    loadingMsg: 'Descubriendo fuentes conectadas mediante búsqueda y vectores semánticos...',
+    errorMsg: 'Error al ejecutar la exploración en cadena.',
+    relations: {
+      deep_dive: 'Profundizar',
+      prerequisite: 'Contexto',
+      application: 'Aplicación',
+      counterpoint: 'Contrapunto',
+    },
+  },
+  fr: {
+    headerTitle: 'Exploration en Chaîne (Similarité Sémantique)',
+    headerHint: 'Cliquez sur une carte pour explorer les concepts liés',
+    trailLabel: 'Parcours :',
+    trailRoot: 'Origine : ',
+    trailLevelPrefix: 'Niveau ',
+    semanticMatchTitle: 'Correspondances vectorielles sémantiques',
+    retry: 'Réessayer',
+    stepPrefix: 'Étape ',
+    stepSuffix: '',
+    similarityLabel: 'Pertinence',
+    reasonLabel: 'Lien :',
+    digHere: 'Creuser ici',
+    summaryBtn: 'Résumé',
+    addedBtn: 'Enregistré',
+    canvasBtn: 'Canevas',
+    loadingMsg: 'Exploration des liens sémantiques et sources Web...',
+    errorMsg: 'Erreur lors de l’exploration en chaîne.',
+    relations: {
+      deep_dive: 'Approfondir',
+      prerequisite: 'Prérequis',
+      application: 'Application',
+      counterpoint: 'Contrepoint',
+    },
+  },
+  de: {
+    headerTitle: 'Ketten-Entdeckung (Semantische Ähnlichkeit)',
+    headerHint: 'Klicken Sie auf eine Karte, um verknüpfte Konzepte zu verfolgen',
+    trailLabel: 'Pfad:',
+    trailRoot: 'Start: ',
+    trailLevelPrefix: 'Stufe ',
+    semanticMatchTitle: 'Semantische Vektor-Treffer',
+    retry: 'Wiederholen',
+    stepPrefix: 'Kettenschritt ',
+    stepSuffix: '',
+    similarityLabel: 'Relevanz',
+    reasonLabel: 'Bezug:',
+    digHere: 'Weiter vertiefen',
+    summaryBtn: 'Beleg-Kurzfassung',
+    addedBtn: 'Gespeichert',
+    canvasBtn: 'Canvas',
+    loadingMsg: 'Verknüpfte Quellen werden über Websuche & Embeddings ermittelt...',
+    errorMsg: 'Fehler bei der Ketten-Suche.',
+    relations: {
+      deep_dive: 'Vertiefung',
+      prerequisite: 'Grundlagen',
+      application: 'Anwendung',
+      counterpoint: 'Gegenposition',
+    },
+  },
+};
+
+const RELATION_COLOR: Record<ChainRelationType, string> = {
+  deep_dive:
+    'text-cyan-700 dark:text-cyan-300 bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800',
+  prerequisite:
+    'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800',
+  application:
+    'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800',
+  counterpoint:
+    'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800',
 };
 
 export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
@@ -60,6 +249,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
   onAddToCanvas,
   onSummarizeCard,
 }) => {
+  const txt = CHAIN_UI[targetLanguage] || CHAIN_UI.ja;
   const [chainTrail, setChainTrail] = useState<{ label: string; nodeId: string | null }[]>([]);
   const [nodesByLevel, setNodesByLevel] = useState<ChainNode[][]>([]);
   const [matchedCards, setMatchedCards] = useState<
@@ -114,7 +304,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
-      setError(err?.message || '芋づる式探索の実行中にエラーが発生しました。');
+      setError(err?.message || txt.errorMsg);
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -156,7 +346,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
     year: '2026',
     snippet: `${node.relationReason}\n${node.snippet}`,
     keyPoints: node.keyPoints,
-    tags: [RELATION_META[node.relationType].label, ...node.nextKeywords.slice(0, 2)],
+    tags: [txt.relations[node.relationType] || node.relationType, ...node.nextKeywords.slice(0, 2)],
     similarityScore: node.similarityScore,
   });
 
@@ -170,23 +360,25 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
           <div className="flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              芋づる式データ探索（連鎖ディスカバリー × 意味類似度ランキング）
+              {txt.headerTitle}
             </h3>
           </div>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            カードをクリックして次の関連リンクへ連鎖探索
+            {txt.headerHint}
           </span>
         </div>
 
         {/* Trail Breadcrumb */}
         {chainTrail.length > 0 && (
           <div className="flex items-center flex-wrap gap-1.5 text-xs pt-1 border-t border-slate-100 dark:border-slate-800">
-            <span className="text-slate-500 dark:text-slate-400 font-medium mr-1">探索経路:</span>
+            <span className="text-slate-500 dark:text-slate-400 font-medium mr-1">
+              {txt.trailLabel}
+            </span>
             {chainTrail.map((step, i) => (
               <React.Fragment key={i}>
                 {i > 0 && <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
                 <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-semibold max-w-[240px] truncate">
-                  {i === 0 ? '起点: ' : `階層${i}: `}
+                  {i === 0 ? txt.trailRoot : `${txt.trailLevelPrefix}${i}: `}
                   {step.label}
                 </span>
               </React.Fragment>
@@ -200,7 +392,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
         <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2">
           <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-            <span>意味ベクトル一致（既存検索結果から関連度の高いページ）</span>
+            <span>{txt.semanticMatchTitle}</span>
           </div>
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             {matchedCards.map((mc) => (
@@ -234,7 +426,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>再試行</span>
+              <span>{txt.retry}</span>
             </button>
           )}
         </div>
@@ -247,13 +439,16 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
             <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300">
               <Compass className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
               <span>
-                第 {levelIdx + 1} 連鎖ステップ（{levelNodes.length} 件の関連リンク）
+                {txt.stepPrefix}
+                {levelIdx + 1}
+                {txt.stepSuffix} ({levelNodes.length})
               </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {levelNodes.map((node) => {
-                const meta = RELATION_META[node.relationType] || RELATION_META.deep_dive;
+                const relLabel = txt.relations[node.relationType] || txt.relations.deep_dive;
+                const relColor = RELATION_COLOR[node.relationType] || RELATION_COLOR.deep_dive;
                 const cardForm = nodeToCard(node);
                 const added = isInCanvas(node.id);
 
@@ -264,11 +459,11 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className={`px-2 py-0.5 rounded font-semibold border ${meta.colorClass}`}>
-                          {meta.label}
+                        <span className={`px-2 py-0.5 rounded font-semibold border ${relColor}`}>
+                          {relLabel}
                         </span>
                         <span className="font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                          関連度 {node.similarityScore}% · {node.domain}
+                          {txt.similarityLabel} {node.similarityScore}% · {node.domain}
                         </span>
                       </div>
 
@@ -285,7 +480,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
                       </h4>
 
                       <p className="text-xs text-cyan-800 dark:text-cyan-300 bg-cyan-50/70 dark:bg-cyan-950/30 px-2.5 py-1.5 rounded-lg">
-                        繋がり: {node.relationReason}
+                        {txt.reasonLabel} {node.relationReason}
                       </p>
 
                       <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -309,7 +504,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                         >
                           <GitBranch className="w-3.5 h-3.5" />
-                          <span>ここから掘る</span>
+                          <span>{txt.digHere}</span>
                         </button>
 
                         <button
@@ -318,7 +513,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors"
                         >
                           <BookOpenCheck className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-                          <span>根拠要約</span>
+                          <span>{txt.summaryBtn}</span>
                         </button>
                       </div>
 
@@ -329,7 +524,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
                       >
                         {added ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{added ? '追加済' : 'キャンバス'}</span>
+                        <span>{added ? txt.addedBtn : txt.canvasBtn}</span>
                       </button>
                     </div>
                   </article>
@@ -344,7 +539,7 @@ export const ChainDiscoveryView: React.FC<ChainDiscoveryViewProps> = ({
         <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
           <Loader2 className="w-7 h-7 animate-spin text-cyan-600 dark:text-cyan-400" />
           <p className="text-xs font-medium">
-            Web検索と意味ベクトル（gemini-embedding-2）で関連知識を芋づる式に取得中...
+            {txt.loadingMsg}
           </p>
         </div>
       )}

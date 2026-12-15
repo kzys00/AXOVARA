@@ -4,11 +4,13 @@ import {
   buildCanvasMarkdown,
   buildResearchReportMarkdown,
   inferExpertiseFromAnswers,
+  inferResearchDepthFromAnswers,
   isHourlyCacheExpired,
   ONE_HOUR_MS,
   sortCitationsByAuthority,
   stripCitationsFromReportText,
 } from './researchHelpers';
+import { cycleAppMode } from './modeConfig';
 import { CitationItem, ResearchReport } from '../types/search';
 
 test('stripCitationsFromReportText removes bracket numbers, source tags, and inline URLs', () => {
@@ -134,7 +136,51 @@ test('buildResearchReportMarkdown and buildCanvasMarkdown generate clean Markdow
       itemType: 'report',
       savedReport: report,
     },
+    {
+      id: 'img-1',
+      title: 'Diagram Image',
+      source: 'example.org',
+      snippet: 'Sample diagram preview',
+      keyPoints: ['CC-BY'],
+      lens: ['all'],
+      tags: ['PICTURES'],
+      url: 'https://example.org/page',
+      imageUrl: 'https://example.org/diagram.png',
+      addedAt: 1_700_000_000_100,
+      itemType: 'image',
+    },
   ]);
-  assert.equal(canvasMd.includes('## 保存された調査結果・知見'), true);
+  assert.equal(canvasMd.includes('## 保存された調査結果・知見・画像'), true);
   assert.equal(canvasMd.includes('#### 基本構造'), true);
+  assert.equal(canvasMd.includes('![Diagram Image](https://example.org/diagram.png)'), true);
+});
+
+test('inferResearchDepthFromAnswers maps quick, standard, and thorough effort answers', () => {
+  assert.equal(
+    inferResearchDepthFromAnswers([
+      { questionId: 'q_effort', selectedLabels: ['サクッと短め（要点だけ手早く確認）'] },
+    ]),
+    'quick'
+  );
+  assert.equal(
+    inferResearchDepthFromAnswers([
+      { questionId: 'q_effort', selectedLabels: ['じっくり長め（公式・論文をたくさん集めて高精度に）'] },
+    ]),
+    'thorough'
+  );
+  assert.equal(
+    inferResearchDepthFromAnswers([
+      { questionId: 'q_effort', selectedLabels: ['ふつう（バランスよくしっかり調べる）'] },
+    ]),
+    'standard'
+  );
+});
+
+test('cycleAppMode cycles cleanly forward and backward across all 4 modes', () => {
+  assert.equal(cycleAppMode('research', 1), 'pictures');
+  assert.equal(cycleAppMode('pictures', 1), 'words');
+  assert.equal(cycleAppMode('words', 1), 'sites');
+  assert.equal(cycleAppMode('sites', 1), 'research');
+  assert.equal(cycleAppMode('research', -1), 'sites');
+  assert.equal(cycleAppMode('sites', -1), 'words');
 });

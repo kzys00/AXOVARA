@@ -1,12 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CanvasItem,
+  ReportSection,
+  ResearchAppendResponse,
   ResearchReport,
   SearchResultCard,
   SupportedLanguageCode,
   ViewType,
+  WordEntry,
 } from '../types/search';
 import { ChainDiscoveryView } from './views/ChainDiscoveryView';
+import { WordEntryCard } from './WordEntryCard';
+import { ResearchAiConsultPanel } from './ResearchAiConsultPanel';
+import { lookupWords } from '../utils/geminiClient';
 import {
   buildResearchReportMarkdown,
   getExpertiseLevelLabel,
@@ -20,17 +26,23 @@ import { getUiText } from '../utils/i18n';
 import {
   ArrowLeft,
   BookOpen,
+  Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   ExternalLink,
   FileText,
   GitBranch,
   HelpCircle,
+  Image as ImageIcon,
   Link2,
   Loader2,
   MapPin,
   Plus,
   Quote,
+  Search,
+  X,
 } from 'lucide-react';
 
 interface ResearchWorkspaceViewProps {
@@ -42,21 +54,237 @@ interface ResearchWorkspaceViewProps {
   onSaveReportToCanvas: (report: ResearchReport) => void;
   onAddToCanvas: (card: SearchResultCard) => void;
   onSummarizeCard: (card: SearchResultCard) => void;
+  onAppendSectionToReport: (section: ReportSection) => void;
+  onAppendResearchPackage: (pkg: ResearchAppendResponse) => void;
+  onRunFreshResearch?: (topic: string) => void;
   onBackToHome: () => void;
 }
 
-const SOURCE_CATEGORY_LABEL: Record<string, string> = {
-  official: '公式サイト・仕様',
-  paper: '学術論文',
-  benchmark: '解説・比較記事',
-  community: '技術コミュニティ',
-  maps: 'Google Maps 地点情報',
+const WORKSPACE_LOCAL: Record<
+  SupportedLanguageCode,
+  {
+    locale: string;
+    consultTabLabel: string;
+    consultJumpBtn: string;
+    attachedRefLabel: string;
+    pdfSummaryHeading: string;
+    pdfGlossaryHeading: string;
+    wordFetchError: string;
+    loadingWordPrefix: string;
+    loadingWordSuffix: string;
+    citationsCountSuffix: string;
+    trustLabel: string;
+    mapsPlacesLabel: string;
+    excerptPrefix: string;
+    diagramGather: string;
+    diagramOrganize: string;
+    diagramProcessSub: string;
+    diagramSummarySub: string;
+    diagramVisual: string;
+    categories: Record<string, string>;
+  }
+> = {
+  ja: {
+    locale: 'ja-JP',
+    consultTabLabel: 'AI相談・追加調査',
+    consultJumpBtn: 'AI相談で続きを追加',
+    attachedRefLabel: '参照資料',
+    pdfSummaryHeading: '要約',
+    pdfGlossaryHeading: '用語の説明',
+    wordFetchError: '用語の[WORDS]取得に失敗しました。',
+    loadingWordPrefix: '「',
+    loadingWordSuffix: '」の発音記号・意味・例文・引用源を [WORDS] から取得中...',
+    citationsCountSuffix: '件',
+    trustLabel: '信頼評価',
+    mapsPlacesLabel: 'Google Maps 参照スポット・位置情報リンク',
+    excerptPrefix: '抜粋:',
+    diagramGather: '一次情報収集',
+    diagramOrganize: '構造化・統合',
+    diagramProcessSub: 'ステップ解析',
+    diagramSummarySub: '要点整理',
+    diagramVisual: 'わかりやすい図解',
+    categories: {
+      official: '公式サイト・仕様',
+      paper: '学術論文',
+      benchmark: '解説・比較記事',
+      community: '技術コミュニティ',
+      maps: 'Google Maps 地点情報',
+    },
+  },
+  en: {
+    locale: 'en-US',
+    consultTabLabel: 'AI Consult & Add',
+    consultJumpBtn: 'Ask AI & Append More',
+    attachedRefLabel: 'Reference File',
+    pdfSummaryHeading: 'Executive Summary',
+    pdfGlossaryHeading: 'Glossary',
+    wordFetchError: 'Failed to load [WORDS] entry.',
+    loadingWordPrefix: 'Loading phonetics, examples & citations for "',
+    loadingWordSuffix: '"...',
+    citationsCountSuffix: '',
+    trustLabel: 'Authority',
+    mapsPlacesLabel: 'Google Maps Locations & Places',
+    excerptPrefix: 'Excerpt:',
+    diagramGather: 'Primary Sources',
+    diagramOrganize: 'Synthesis',
+    diagramProcessSub: 'Step Analysis',
+    diagramSummarySub: 'Key Points',
+    diagramVisual: 'Clear Diagram',
+    categories: {
+      official: 'Official Docs',
+      paper: 'Academic Paper',
+      benchmark: 'Guide / Analysis',
+      community: 'Tech Community',
+      maps: 'Google Maps Place',
+    },
+  },
+  zh: {
+    locale: 'zh-CN',
+    consultTabLabel: 'AI 咨询与追问',
+    consultJumpBtn: 'AI 咨询并补充报告',
+    attachedRefLabel: '参考资料',
+    pdfSummaryHeading: '内容摘要',
+    pdfGlossaryHeading: '术语解释',
+    wordFetchError: '获取 [WORDS] 词条失败。',
+    loadingWordPrefix: '正在从 [WORDS] 获取“',
+    loadingWordSuffix: '”的音标、释义、例句与引用...',
+    citationsCountSuffix: '条',
+    trustLabel: '可信度',
+    mapsPlacesLabel: 'Google Maps 相关地点链接',
+    excerptPrefix: '摘录:',
+    diagramGather: '收集一手资料',
+    diagramOrganize: '结构化整合',
+    diagramProcessSub: '步骤解析',
+    diagramSummarySub: '要点梳理',
+    diagramVisual: '直观图解',
+    categories: {
+      official: '官方网站与规范',
+      paper: '学术论文',
+      benchmark: '评测与对比文章',
+      community: '技术社区',
+      maps: 'Google Maps 地点',
+    },
+  },
+  ko: {
+    locale: 'ko-KR',
+    consultTabLabel: 'AI 상담·추가조사',
+    consultJumpBtn: 'AI 상담으로 내용 추가',
+    attachedRefLabel: '참고 자료',
+    pdfSummaryHeading: '요약',
+    pdfGlossaryHeading: '용어 설명',
+    wordFetchError: '[WORDS] 데이터를 불러오지 못했습니다.',
+    loadingWordPrefix: '"',
+    loadingWordSuffix: '"의 발음기호·의미·예문·출처를 불러오는 중...',
+    citationsCountSuffix: '건',
+    trustLabel: '신뢰도',
+    mapsPlacesLabel: 'Google Maps 장소 및 위치 링크',
+    excerptPrefix: '발췌:',
+    diagramGather: '1차 자료 수집',
+    diagramOrganize: '구조화·통합',
+    diagramProcessSub: '단계별 분석',
+    diagramSummarySub: '핵심 정리',
+    diagramVisual: '명확한 도식',
+    categories: {
+      official: '공식 사이트·문서',
+      paper: '학술 논문',
+      benchmark: '해설·비교 기사',
+      community: '기술 커뮤니티',
+      maps: 'Google Maps 위치 정보',
+    },
+  },
+  es: {
+    locale: 'es-ES',
+    consultTabLabel: 'Consulta IA y Anexos',
+    consultJumpBtn: 'Consultar IA y añadir',
+    attachedRefLabel: 'Archivo adjunto',
+    pdfSummaryHeading: 'Resumen ejecutivo',
+    pdfGlossaryHeading: 'Glosario',
+    wordFetchError: 'Error al consultar [WORDS].',
+    loadingWordPrefix: 'Cargando fonética, ejemplos y citas para "',
+    loadingWordSuffix: '"...',
+    citationsCountSuffix: '',
+    trustLabel: 'Fiabilidad',
+    mapsPlacesLabel: 'Lugares en Google Maps',
+    excerptPrefix: 'Extracto:',
+    diagramGather: 'Fuentes primarias',
+    diagramOrganize: 'Síntesis',
+    diagramProcessSub: 'Análisis por pasos',
+    diagramSummarySub: 'Puntos clave',
+    diagramVisual: 'Diagrama claro',
+    categories: {
+      official: 'Sitio oficial',
+      paper: 'Artículo académico',
+      benchmark: 'Análisis / Guía',
+      community: 'Comunidad técnica',
+      maps: 'Google Maps',
+    },
+  },
+  fr: {
+    locale: 'fr-FR',
+    consultTabLabel: 'Conseil IA & Ajout',
+    consultJumpBtn: 'Consulter l’IA et enrichir',
+    attachedRefLabel: 'Document joint',
+    pdfSummaryHeading: 'Synthèse',
+    pdfGlossaryHeading: 'Glossaire',
+    wordFetchError: 'Échec de chargement [WORDS].',
+    loadingWordPrefix: 'Chargement phonétique et citations pour « ',
+    loadingWordSuffix: ' »...',
+    citationsCountSuffix: '',
+    trustLabel: 'Fiabilité',
+    mapsPlacesLabel: 'Lieux Google Maps',
+    excerptPrefix: 'Extrait :',
+    diagramGather: 'Sources primaires',
+    diagramOrganize: 'Synthèse',
+    diagramProcessSub: 'Analyse étape par étape',
+    diagramSummarySub: 'Points clés',
+    diagramVisual: 'Schéma clair',
+    categories: {
+      official: 'Documentation officielle',
+      paper: 'Article scientifique',
+      benchmark: 'Analyse / Guide',
+      community: 'Communauté tech',
+      maps: 'Lieu Google Maps',
+    },
+  },
+  de: {
+    locale: 'de-DE',
+    consultTabLabel: 'KI-Beratung & Ergänzen',
+    consultJumpBtn: 'KI fragen & ergänzen',
+    attachedRefLabel: 'Referenzdatei',
+    pdfSummaryHeading: 'Zusammenfassung',
+    pdfGlossaryHeading: 'Glossar',
+    wordFetchError: '[WORDS]-Abfrage fehlgeschlagen.',
+    loadingWordPrefix: 'Lautschrift & Quellen werden geladen für „',
+    loadingWordSuffix: '“...',
+    citationsCountSuffix: '',
+    trustLabel: 'Vertrauen',
+    mapsPlacesLabel: 'Google Maps Orte',
+    excerptPrefix: 'Auszug:',
+    diagramGather: 'Primärquellen',
+    diagramOrganize: 'Synthese',
+    diagramProcessSub: 'Schrittanalyse',
+    diagramSummarySub: 'Kernpunkte',
+    diagramVisual: 'Klares Schema',
+    categories: {
+      official: 'Offizielle Quelle',
+      paper: 'Fachartikel',
+      benchmark: 'Vergleich / Leitfaden',
+      community: 'Tech-Community',
+      maps: 'Google Maps Ort',
+    },
+  },
 };
 
 const FallbackDiagramVisual: React.FC<{
   caption: string;
   diagramType?: 'architecture' | 'cycle' | 'comparison' | 'process';
-}> = ({ caption, diagramType = 'architecture' }) => {
+  labels: {
+    gather: string;
+    organize: string;
+    sub: string;
+    visual: string;
+  };
+}> = ({ caption, diagramType = 'architecture', labels }) => {
   return (
     <div className="w-full h-44 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center p-4">
       <svg
@@ -103,7 +331,7 @@ const FallbackDiagramVisual: React.FC<{
           textAnchor="middle"
           className="fill-slate-700 dark:fill-slate-300 text-[10px] font-semibold"
         >
-          一次情報収集
+          {labels.gather}
         </text>
         <text
           x="180"
@@ -111,7 +339,7 @@ const FallbackDiagramVisual: React.FC<{
           textAnchor="middle"
           className="fill-cyan-800 dark:fill-cyan-200 text-[11px] font-bold"
         >
-          構造化・統合
+          {labels.organize}
         </text>
         <text
           x="180"
@@ -119,7 +347,7 @@ const FallbackDiagramVisual: React.FC<{
           textAnchor="middle"
           className="fill-slate-500 dark:fill-slate-400 text-[9px]"
         >
-          {diagramType === 'process' ? 'ステップ解析' : '要点整理'}
+          {labels.sub}
         </text>
         <text
           x="302"
@@ -127,7 +355,7 @@ const FallbackDiagramVisual: React.FC<{
           textAnchor="middle"
           className="fill-slate-700 dark:fill-slate-300 text-[10px] font-semibold"
         >
-          わかりやすい図解
+          {labels.visual}
         </text>
       </svg>
     </div>
@@ -143,13 +371,151 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
   onSaveReportToCanvas,
   onAddToCanvas,
   onSummarizeCard,
+  onAppendSectionToReport,
+  onAppendResearchPackage,
+  onRunFreshResearch,
   onBackToHome,
 }) => {
   const ui = getUiText(targetLanguage);
+  const wsTxt = WORKSPACE_LOCAL[targetLanguage] || WORKSPACE_LOCAL.ja;
+  const workspaceRef = useRef<HTMLElement | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
+  // Text selection popover -> open [PICTURES] or [WORDS] in a new tab
+  const [selectionBar, setSelectionBar] = useState<{
+    text: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  // Glossary [WORDS] integration state
+  const [expandedGlossaryTerm, setExpandedGlossaryTerm] = useState<string | null>(
+    report.glossary[0]?.term || null
+  );
+  const [glossaryWordsCache, setGlossaryWordsCache] = useState<Record<string, WordEntry[]>>({});
+  const [loadingGlossaryTerm, setLoadingGlossaryTerm] = useState<string | null>(null);
+  const [glossaryErrors, setGlossaryErrors] = useState<Record<string, string>>({});
+  const [customWordQuery, setCustomWordQuery] = useState('');
+  const [customWordEntries, setCustomWordEntries] = useState<WordEntry[] | null>(null);
+  const [loadingCustomWord, setLoadingCustomWord] = useState(false);
+
   const isReportSaved = canvasItems.some((item) => item.id === report.id);
+
+  // Load [WORDS] details for a glossary term on demand (cached per term + language)
+  const fetchGlossaryWordEntry = async (term: string) => {
+    const cacheKey = `${targetLanguage}:${term}`;
+    if (glossaryWordsCache[cacheKey]) return;
+    setLoadingGlossaryTerm(term);
+    setGlossaryErrors((prev) => {
+      const next = { ...prev };
+      delete next[term];
+      return next;
+    });
+    try {
+      const res = await lookupWords(term, targetLanguage);
+      setGlossaryWordsCache((prev) => ({
+        ...prev,
+        [cacheKey]: res.entries || [],
+      }));
+    } catch (err: any) {
+      setGlossaryErrors((prev) => ({
+        ...prev,
+        [term]: err?.message || wsTxt.wordFetchError,
+      }));
+    } finally {
+      setLoadingGlossaryTerm((curr) => (curr === term ? null : curr));
+    }
+  };
+
+  // Auto-load the first glossary term with [WORDS] when report changes
+  useEffect(() => {
+    const firstTerm = report.glossary[0]?.term || null;
+    setExpandedGlossaryTerm(firstTerm);
+    setCustomWordEntries(null);
+    if (firstTerm) {
+      fetchGlossaryWordEntry(firstTerm);
+    }
+  }, [report.id, targetLanguage]);
+
+  const handleToggleGlossaryTerm = (term: string) => {
+    if (expandedGlossaryTerm === term) {
+      setExpandedGlossaryTerm(null);
+      return;
+    }
+    setExpandedGlossaryTerm(term);
+    fetchGlossaryWordEntry(term);
+  };
+
+  const handleLookupCustomGlossaryWord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = customWordQuery.trim();
+    if (!q || loadingCustomWord) return;
+    setLoadingCustomWord(true);
+    try {
+      const res = await lookupWords(q, targetLanguage);
+      setCustomWordEntries(res.entries || []);
+    } catch {
+      setCustomWordEntries([]);
+    } finally {
+      setLoadingCustomWord(false);
+    }
+  };
+
+  // Floating selection toolbar for [RESEARCH] text -> new tab [PICTURES] / [WORDS]
+  useEffect(() => {
+    const updateSelectionFromViewport = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionBar(null);
+        return;
+      }
+      const rawText = sel.toString().replace(/\s+/g, ' ').trim();
+      if (!rawText || rawText.length > 90) {
+        setSelectionBar(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const containerNode = range.commonAncestorContainer;
+      if (!workspaceRef.current || !workspaceRef.current.contains(containerNode)) {
+        setSelectionBar(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        setSelectionBar(null);
+        return;
+      }
+      const clampedLeft = Math.min(
+        Math.max(rect.left + rect.width / 2, 165),
+        window.innerWidth - 165
+      );
+      const topPos = rect.top > 76 ? rect.top - 10 : rect.bottom + 48;
+      setSelectionBar({
+        text: rawText,
+        top: topPos,
+        left: clampedLeft,
+      });
+    };
+
+    const handleMouseUp = () => {
+      setTimeout(updateSelectionFromViewport, 10);
+    };
+    const handleScrollOrResize = () => {
+      setSelectionBar(null);
+    };
+
+    document.addEventListener('mouseup', handleMouseUp);
+    document.addEventListener('keyup', handleMouseUp);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('keyup', handleMouseUp);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, []);
 
   const tabs: { id: ViewType; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: 'report', label: ui.reportTab, icon: <BookOpen className="w-4 h-4" /> },
@@ -165,7 +531,19 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
       icon: <GitBranch className="w-4 h-4" />,
       count: report.chainNodes.length,
     },
+    {
+      id: 'consult',
+      label: wsTxt.consultTabLabel,
+      icon: <Bot className="w-4 h-4" />,
+    },
   ];
+
+  const localizedLevel =
+    report.expertiseLevel === 'beginner'
+      ? ui.levelBeginner
+      : report.expertiseLevel === 'expert'
+      ? ui.levelExpert
+      : ui.levelIntermediate;
 
   const handleDownloadMd = () => {
     const md = buildResearchReportMarkdown(report);
@@ -177,27 +555,29 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
     try {
       const pdfSections = [
         {
-          heading: '要約',
+          heading: wsTxt.pdfSummaryHeading,
           body: stripCitationsFromReportText(report.executiveSummary),
         },
         ...report.sections.map((sec) => ({
           heading: stripCitationsFromReportText(sec.heading),
           body: `${stripCitationsFromReportText(sec.body)}${
-            sec.keyTakeaway ? `\n\nポイント: ${stripCitationsFromReportText(sec.keyTakeaway)}` : ''
+            sec.keyTakeaway
+              ? `\n\n${ui.keyTakeawayLabel} ${stripCitationsFromReportText(sec.keyTakeaway)}`
+              : ''
           }`,
         })),
       ];
       if (report.glossary.length > 0) {
         pdfSections.push({
-          heading: '専門用語の補足',
+          heading: wsTxt.pdfGlossaryHeading,
           body: report.glossary.map((g) => `・${g.term}: ${g.explanation}`).join('\n'),
         });
       }
       await downloadPdfFromDocument({
         title: stripCitationsFromReportText(report.title),
-        subtitle: `対象レベル: ${getExpertiseLevelLabel(report.expertiseLevel)} / 調査テーマ: ${report.query}`,
+        subtitle: `${ui.expertiseLabel}: ${localizedLevel || getExpertiseLevelLabel(report.expertiseLevel)} / ${report.query}`,
         sections: pdfSections,
-        footer: `Axovara Report · ${new Date(report.createdAt).toLocaleDateString('ja-JP')}`,
+        footer: `Axovara Report · ${new Date(report.createdAt).toLocaleDateString(wsTxt.locale)}`,
         filename: `Axovara_${report.query.slice(0, 24)}_${Date.now()}.pdf`,
       });
     } finally {
@@ -221,7 +601,58 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
   }));
 
   return (
-    <section className="space-y-4">
+    <section ref={workspaceRef} className="space-y-4 relative">
+      {/* Floating Selection Toolbar: Open selected text in [PICTURES] or [WORDS] new tab */}
+      {selectionBar && (
+        <div
+          role="toolbar"
+          aria-label="選択テキストを別タブで調査"
+          onMouseDown={(e) => e.preventDefault()}
+          style={{
+            top: `${selectionBar.top}px`,
+            left: `${selectionBar.left}px`,
+            transform: 'translate(-50%, -100%)',
+          }}
+          className="fixed z-50 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white border border-slate-700 shadow-2xl text-xs whitespace-nowrap"
+        >
+          <span className="max-w-[130px] truncate text-slate-300 font-medium px-1">
+            「{selectionBar.text}」
+          </span>
+          <a
+            href={`/?mode=pictures&q=${encodeURIComponent(selectionBar.text)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setSelectionBar(null)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold transition-colors"
+            title="選択中の言葉で [PICTURES] を別タブで開く"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>[PICTURES]</span>
+            <ExternalLink className="w-3 h-3 opacity-80" />
+          </a>
+          <a
+            href={`/?mode=words&q=${encodeURIComponent(selectionBar.text)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setSelectionBar(null)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors"
+            title="選択中の言葉で [WORDS] を別タブで開く"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>[WORDS]</span>
+            <ExternalLink className="w-3 h-3 opacity-80" />
+          </a>
+          <button
+            type="button"
+            onClick={() => setSelectionBar(null)}
+            aria-label="ツールバーを閉じる"
+            className="p-1 rounded-md text-slate-400 hover:text-white"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Top 3-Tab Switcher & Quick Actions */}
       <div className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -260,63 +691,81 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
           <button
             type="button"
             onClick={onBackToHome}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>別のテーマを調べる</span>
+            <span>{ui.tryAnotherTopic}</span>
           </button>
         </div>
 
         {/* Save & Download Strip */}
         <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-slate-100 dark:border-slate-800 text-xs">
           <div className="text-slate-500 dark:text-slate-400 flex items-center flex-wrap gap-2">
-            <span>対象レベル: <strong className="text-slate-800 dark:text-slate-200">{getExpertiseLevelLabel(report.expertiseLevel)}</strong></span>
+            <span>
+              {ui.expertiseLabel}:{' '}
+              <strong className="text-slate-800 dark:text-slate-200">{localizedLevel}</strong>
+            </span>
+            <span>·</span>
+            <span className="text-cyan-700 dark:text-cyan-400">{ui.selectionTip}</span>
             {report.attachedFileName && (
               <>
                 <span>·</span>
-                <span>参照資料: {report.attachedFileName}</span>
+                <span>
+                  {wsTxt.attachedRefLabel}: {report.attachedFileName}
+                </span>
               </>
             )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {currentView !== 'consult' && (
+              <button
+                type="button"
+                onClick={() => onViewChange('consult')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/60 dark:hover:bg-cyan-900/60 text-cyan-800 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-700 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                <span>{wsTxt.consultJumpBtn}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onSaveReportToCanvas(report)}
               disabled={isReportSaved}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 isReportSaved
                   ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
                   : 'bg-cyan-600 hover:bg-cyan-500 text-white'
               }`}
             >
               {isReportSaved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              <span>{isReportSaved ? 'キャンバスに保存済' : '調査結果をキャンバスに保存'}</span>
+              <span>{isReportSaved ? ui.reportSaved : ui.saveReportToCanvas}</span>
             </button>
 
             <button
               type="button"
               onClick={handleDownloadMd}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Markdown保存</span>
+              <span>{ui.saveMarkdown}</span>
             </button>
 
             <button
               type="button"
               disabled={isExportingPdf}
               onClick={handleDownloadPdf}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
             >
               {isExportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-              <span>PDF保存</span>
+              <span>{ui.savePdf}</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* TAB 1: 調査結果 (Clean Report prose WITHOUT inline citations + figures with small source caption + glossary) */}
+      {/* TAB 1: Report (Clean Report prose + Web figures + [WORDS] Glossary) */}
       {currentView === 'report' && (
         <article className="space-y-6">
           {/* Title & Clean Summary */}
@@ -329,7 +778,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             </p>
           </div>
 
-          {/* Clean Report Sections (Zero inline citation tags) */}
+          {/* Clean Report Sections */}
           <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 space-y-6">
             {report.sections.map((sec, idx) => (
               <section key={sec.id} className={idx > 0 ? 'pt-6 space-y-2.5' : 'space-y-2.5'}>
@@ -341,7 +790,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                 </p>
                 {sec.keyTakeaway && (
                   <p className="text-xs sm:text-sm text-cyan-800 dark:text-cyan-300 bg-cyan-50/70 dark:bg-cyan-950/35 px-3.5 py-2.5 rounded-xl">
-                    <strong>要点:</strong> {stripCitationsFromReportText(sec.keyTakeaway)}
+                    <strong>{ui.keyTakeawayLabel}</strong> {stripCitationsFromReportText(sec.keyTakeaway)}
                   </p>
                 )}
               </section>
@@ -351,9 +800,22 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
           {/* Website Figures with Small Attribution Underneath */}
           {report.figures.length > 0 && (
             <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                参考サイトの図版・ビジュアル資料
-              </h2>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {ui.figuresHeading}
+                </h2>
+                <a
+                  href={`/?mode=pictures&q=${encodeURIComponent(report.query)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:underline"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>{ui.seeMoreInPictures}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {report.figures.map((fig) => {
                   const useFallback = !fig.imageUrl || failedImages[fig.id];
@@ -366,6 +828,15 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                         <FallbackDiagramVisual
                           caption={fig.caption}
                           diagramType={fig.fallbackDiagramType}
+                          labels={{
+                            gather: wsTxt.diagramGather,
+                            organize: wsTxt.diagramOrganize,
+                            sub:
+                              fig.fallbackDiagramType === 'process'
+                                ? wsTxt.diagramProcessSub
+                                : wsTxt.diagramSummarySub,
+                            visual: wsTxt.diagramVisual,
+                          }}
                         />
                       ) : (
                         <div className="w-full h-44 bg-white dark:bg-slate-950 flex items-center justify-center overflow-hidden border-b border-slate-200 dark:border-slate-800">
@@ -385,7 +856,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                           {fig.caption}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          引用元:{' '}
+                          {ui.sourceLabel}{' '}
                           <a
                             href={fig.sourceUrl}
                             target="_blank"
@@ -403,40 +874,166 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             </div>
           )}
 
-          {/* Terminology Glossary */}
-          {report.glossary.length > 0 && (
-            <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
-                <HelpCircle className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                <span>専門用語のわかりやすい補足</span>
+          {/* Bottom Glossary powered by [WORDS] mechanism */}
+          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
+                  <HelpCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>{ui.glossaryHeading}</span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {ui.glossaryDesc}
+                </p>
               </div>
-              <dl className="divide-y divide-slate-100 dark:divide-slate-800">
-                {report.glossary.map((g, idx) => (
-                  <div key={idx} className="py-2.5 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-                    <dt className="text-xs sm:text-sm font-bold text-cyan-800 dark:text-cyan-300">
-                      {g.term}
-                    </dt>
-                    <dd className="sm:col-span-2 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                      {g.explanation}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+              <a
+                href={`/?mode=words&q=${encodeURIComponent(report.glossary[0]?.term || report.query)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{ui.openWordsNewTab}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
-          )}
+
+            {/* Quick [WORDS] lookup bar inside Glossary */}
+            <form
+              onSubmit={handleLookupCustomGlossaryWord}
+              className="flex items-center gap-2"
+            >
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={customWordQuery}
+                  onChange={(e) => setCustomWordQuery(e.target.value)}
+                  placeholder={ui.glossaryLookupPlaceholder}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loadingCustomWord || !customWordQuery.trim()}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {loadingCustomWord ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
+                <span>{ui.glossaryLookupBtn}</span>
+              </button>
+            </form>
+
+            {customWordEntries && customWordEntries.length > 0 && (
+              <div className="space-y-3 pt-1">
+                {customWordEntries.map((entry) => (
+                  <WordEntryCard
+                    key={entry.id}
+                    compact
+                    entry={entry}
+                    targetLanguage={targetLanguage}
+                    canvasItems={canvasItems}
+                    onAddToCanvas={onAddToCanvas}
+                    onSelectRelatedWord={(rw) => {
+                      setCustomWordQuery(rw);
+                      setLoadingCustomWord(true);
+                      lookupWords(rw, targetLanguage)
+                        .then((res) => setCustomWordEntries(res.entries || []))
+                        .finally(() => setLoadingCustomWord(false));
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            {report.glossary.length > 0 && (
+              <div className="space-y-3">
+                {report.glossary.map((g, idx) => {
+                  const isOpen = expandedGlossaryTerm === g.term;
+                  const cacheKey = `${targetLanguage}:${g.term}`;
+                  const wordEntries = glossaryWordsCache[cacheKey];
+                  const isLoadingTerm = loadingGlossaryTerm === g.term;
+                  const termErr = glossaryErrors[g.term];
+
+                  return (
+                    <div
+                      key={`${g.term}-${idx}`}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleGlossaryTerm(g.term)}
+                        className="w-full p-3.5 text-left flex items-start justify-between gap-3 hover:bg-slate-100/80 dark:hover:bg-slate-900/60 transition-colors cursor-pointer"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                            {g.term}
+                          </div>
+                          <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                            {g.explanation}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5">
+                          <span>{isOpen ? ui.glossaryCollapse : ui.glossaryExpand}</span>
+                          {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div className="p-3.5 pt-0 space-y-3 border-t border-slate-200/70 dark:border-slate-800/70 bg-white/70 dark:bg-slate-950/40">
+                          {isLoadingTerm && !wordEntries && (
+                            <div className="py-4 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                              <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                              <span>
+                                {wsTxt.loadingWordPrefix}
+                                {g.term}
+                                {wsTxt.loadingWordSuffix}
+                              </span>
+                            </div>
+                          )}
+
+                          {termErr && (
+                            <div className="py-2 text-xs text-rose-600 dark:text-rose-400">
+                              {termErr}
+                            </div>
+                          )}
+
+                          {wordEntries && wordEntries.length > 0 && (
+                            <div className="pt-3 space-y-3">
+                              {wordEntries.map((entry) => (
+                                <WordEntryCard
+                                  key={entry.id}
+                                  compact
+                                  entry={entry}
+                                  targetLanguage={targetLanguage}
+                                  canvasItems={canvasItems}
+                                  onAddToCanvas={onAddToCanvas}
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </article>
       )}
 
-      {/* TAB 2: 引用元 (Vertically stacked list with Title, Direct Link, and Verbatim Excerpt) */}
+      {/* TAB 2: Citations */}
       {currentView === 'citations' && (
         <div className="space-y-4">
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                引用元サイト・書抜一覧（{report.citations.length} 件）
+                {ui.citationsHeading} ({report.citations.length}
+                {wsTxt.citationsCountSuffix})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                公式サイト・学術論文を優先評価し、実際に参考にした本文箇所を抜き出して表示しています
+                {ui.citationsDesc}
               </p>
             </div>
           </div>
@@ -445,7 +1042,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-cyan-800 dark:text-cyan-300">
                 <MapPin className="w-4 h-4" />
-                <span>Google Maps 参照スポット・位置情報リンク</span>
+                <span>{wsTxt.mapsPlacesLabel}</span>
               </div>
               <div className="space-y-2">
                 {report.mapPlaces.map((mp, idx) => (
@@ -465,7 +1062,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                     <div className="font-mono text-[11px] text-slate-500 truncate">{mp.uri}</div>
                     {mp.reviewSnippets && mp.reviewSnippets.length > 0 && (
                       <p className="text-slate-600 dark:text-slate-300">
-                        抜粋: {mp.reviewSnippets.join(' / ')}
+                        {wsTxt.excerptPrefix} {mp.reviewSnippets.join(' / ')}
                       </p>
                     )}
                   </div>
@@ -487,13 +1084,13 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                       [{idx + 1}]
                     </span>
                     <span className="font-semibold text-cyan-700 dark:text-cyan-400">
-                      {SOURCE_CATEGORY_LABEL[cit.sourceCategory] || cit.domain}
+                      {wsTxt.categories[cit.sourceCategory] || cit.domain}
                     </span>
                     <span>·</span>
                     <span className="font-mono">{cit.domain}</span>
                     <span>·</span>
                     <span className="tabular-nums text-emerald-700 dark:text-emerald-400 font-medium">
-                      信頼評価 {cit.authorityScore}%
+                      {wsTxt.trustLabel} {cit.authorityScore}%
                     </span>
                   </div>
                 </div>
@@ -525,10 +1122,10 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                 <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                     <Quote className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-                    <span>参考にした部分の書抜</span>
+                    <span>{ui.citationExcerptLabel}</span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                    「{cit.excerpt}」
+                    {cit.excerpt}
                   </p>
                 </div>
               </article>
@@ -537,7 +1134,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
         </div>
       )}
 
-      {/* TAB 3: 芋づる式探索 (Chain Discovery) */}
+      {/* TAB 3: Chain Discovery */}
       {currentView === 'chain' && (
         <ChainDiscoveryView
           query={report.query}
@@ -547,6 +1144,18 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
           canvasItems={canvasItems}
           onAddToCanvas={onAddToCanvas}
           onSummarizeCard={onSummarizeCard}
+        />
+      )}
+
+      {/* TAB 4: Embedded AI Consultation & Continuous Search */}
+      {currentView === 'consult' && (
+        <ResearchAiConsultPanel
+          report={report}
+          targetLanguage={targetLanguage}
+          canvasItems={canvasItems}
+          onAppendSectionToReport={onAppendSectionToReport}
+          onAppendResearchPackage={onAppendResearchPackage}
+          onRunFreshResearch={onRunFreshResearch}
         />
       )}
     </section>

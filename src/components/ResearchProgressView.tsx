@@ -6,6 +6,8 @@ import {
   Loader2,
   MapPin,
 } from 'lucide-react';
+import { SupportedLanguageCode } from '../types/search';
+import { getUiText } from '../utils/i18n';
 
 export interface ResearchProgressStep {
   id: string;
@@ -16,6 +18,7 @@ export interface ResearchProgressStep {
 
 interface ResearchProgressViewProps {
   query: string;
+  targetLanguage?: SupportedLanguageCode;
   steps: ResearchProgressStep[];
   decisionMeta?: {
     needsMaps: boolean;
@@ -27,10 +30,13 @@ interface ResearchProgressViewProps {
 
 export const ResearchProgressView: React.FC<ResearchProgressViewProps> = ({
   query,
+  targetLanguage = 'ja',
   steps,
   decisionMeta,
   onCancel,
 }) => {
+  const ui = getUiText(targetLanguage);
+
   return (
     <section className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5">
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -40,10 +46,11 @@ export const ResearchProgressView: React.FC<ResearchProgressViewProps> = ({
           </div>
           <div className="space-y-1">
             <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-              ステップ 3 / 4 · 芋づる式Web探索 ＆ 資料構成中
+              {ui.progressStepLabel}
             </p>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-              「{query}」の公式サイト・論文をたどり資料をまとめています
+              {query}
+              {ui.progressHeadingSuffix}
             </h2>
           </div>
         </div>
@@ -52,10 +59,10 @@ export const ResearchProgressView: React.FC<ResearchProgressViewProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold shrink-0 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold shrink-0 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>中断して戻る</span>
+            <span>{ui.progressCancel}</span>
           </button>
         )}
       </div>
@@ -63,23 +70,23 @@ export const ResearchProgressView: React.FC<ResearchProgressViewProps> = ({
       {decisionMeta && (
         <div className="flex items-center flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
           <span>
-            構成レベル:{' '}
+            {ui.expertiseLabel}:{' '}
             <strong className="text-slate-900 dark:text-white">
               {decisionMeta.expertiseLevel === 'beginner'
-                ? '入門・わかりやすく'
+                ? ui.levelBeginner
                 : decisionMeta.expertiseLevel === 'expert'
-                ? '専門家向け詳細'
-                : '実務・標準'}
+                ? ui.levelExpert
+                : ui.levelIntermediate}
             </strong>
           </span>
           <span>·</span>
-          <span>領域: {decisionMeta.topicDomain}</span>
+          <span>{decisionMeta.topicDomain}</span>
           {decisionMeta.needsMaps && (
             <>
               <span>·</span>
               <span className="inline-flex items-center gap-1 text-cyan-700 dark:text-cyan-400 font-semibold">
                 <MapPin className="w-3.5 h-3.5" />
-                Google Maps位置情報データ連携
+                Google Maps
               </span>
             </>
           )}
@@ -90,7 +97,7 @@ export const ResearchProgressView: React.FC<ResearchProgressViewProps> = ({
         {steps.length === 0 ? (
           <div className="flex items-center gap-3 text-sm text-slate-600 dark:text-slate-300 py-4">
             <Loader2 className="w-5 h-5 animate-spin text-cyan-600 dark:text-cyan-400" />
-            <span>調査パイプラインを起動しています...</span>
+            <span>{ui.progressPipelineStarting}</span>
           </div>
         ) : (
           steps.map((step) => (

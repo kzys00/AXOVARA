@@ -1,8 +1,9 @@
 import React from 'react';
 import {
-  ClarificationAnswer,
   ClarificationQuestion,
+  SupportedLanguageCode,
 } from '../types/search';
+import { getUiText } from '../utils/i18n';
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,6 +17,7 @@ import {
 
 interface ClarificationStepProps {
   query: string;
+  targetLanguage?: SupportedLanguageCode;
   attachedFileName?: string;
   questions: ClarificationQuestion[];
   answers: Record<string, string[]>;
@@ -29,15 +31,54 @@ interface ClarificationStepProps {
   onBackToHome: () => void;
 }
 
-const CATEGORY_LABEL: Record<string, string> = {
-  expertise: '専門知識の有無・説明レベル',
-  direction: '調査の方向性・着眼点',
-  depth: '求める情報の深さ',
-  scope: '対象範囲・比較軸',
+const CATEGORY_LABELS: Record<SupportedLanguageCode, Record<string, string>> = {
+  ja: {
+    expertise: 'くわしさのレベル',
+    direction: 'とくに知りたいこと',
+    depth: '時間と丁寧さ（検索量・質）',
+    scope: 'くらべ方・範囲',
+  },
+  en: {
+    expertise: 'Detail Level',
+    direction: 'Focus Area',
+    depth: 'Time & Depth',
+    scope: 'Scope & Comparison',
+  },
+  zh: {
+    expertise: '讲解深度',
+    direction: '重点方向',
+    depth: '检索时长与深度',
+    scope: '范围与对比',
+  },
+  ko: {
+    expertise: '설명 수준',
+    direction: '중점 분야',
+    depth: '검색 시간 및 깊이',
+    scope: '범위 및 비교',
+  },
+  es: {
+    expertise: 'Nivel de detalle',
+    direction: 'Enfoque',
+    depth: 'Tiempo y profundidad',
+    scope: 'Alcance',
+  },
+  fr: {
+    expertise: 'Niveau de détail',
+    direction: 'Axe prioritaire',
+    depth: 'Temps et profondeur',
+    scope: 'Périmètre',
+  },
+  de: {
+    expertise: 'Detailgrad',
+    direction: 'Schwerpunkt',
+    depth: 'Zeit & Tiefe',
+    scope: 'Umfang',
+  },
 };
 
 export const ClarificationStep: React.FC<ClarificationStepProps> = ({
   query,
+  targetLanguage = 'ja',
   attachedFileName,
   questions,
   answers,
@@ -50,6 +91,8 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
   onRetry,
   onBackToHome,
 }) => {
+  const ui = getUiText(targetLanguage);
+  const catMap = CATEGORY_LABELS[targetLanguage] || CATEGORY_LABELS.ja;
   const answeredCount = questions.filter((q) => (answers[q.id] || []).length > 0).length;
 
   return (
@@ -60,28 +103,29 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
           <button
             type="button"
             onClick={onBackToHome}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>入力画面に戻る</span>
+            <span>{ui.backToInput}</span>
           </button>
 
           <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-            ステップ 2 / 4 · AI掘り下げ質問（{answeredCount} / {questions.length || 0} 問回答済）
+            {ui.clarifyBadge} ({answeredCount} / {questions.length || 0})
           </span>
         </div>
 
         <div className="space-y-1">
           <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100 leading-snug">
-            「{query}」をより的確に調査するための確認質問
+            {query}
+            {ui.clarifyHeadingSuffix}
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-            どの方面を深く調べるかや、専門知識の有無に合わせて最適な公式サイト・論文をたどり、分かりやすい資料を作成します（最大7問）。
+            {ui.clarifyDesc}
           </p>
           {attachedFileName && (
             <div className="inline-flex items-center gap-1.5 text-xs text-cyan-700 dark:text-cyan-400 font-medium pt-1">
               <FileText className="w-3.5 h-3.5" />
-              <span>添付資料を参照中: {attachedFileName}</span>
+              <span>{attachedFileName}</span>
             </div>
           )}
         </div>
@@ -92,10 +136,10 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
           <Loader2 className="w-8 h-8 animate-spin text-cyan-600 dark:text-cyan-400" />
           <div className="space-y-1">
             <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              テーマと資料内容から掘り下げ質問を設計中...
+              {ui.clarifyLoadingTitle}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              調査観点・専門レベルを確認するための選択式質問を用意しています
+              {ui.clarifyLoadingDesc}
             </p>
           </div>
         </div>
@@ -103,25 +147,25 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
 
       {error && (
         <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-800 dark:text-rose-200 space-y-2.5">
-          <p className="font-bold">質問の生成中にエラーが発生しました</p>
+          <p className="font-bold">{ui.clarifyErrorTitle}</p>
           <p className="text-xs leading-relaxed">{error}</p>
           <div className="flex items-center flex-wrap gap-2">
             {onRetry && (
               <button
                 type="button"
                 onClick={onRetry}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60 text-xs font-semibold cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>質問生成を再試行</span>
+                <span>{ui.clarifyRetry}</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => onStartResearch(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold cursor-pointer"
             >
-              <span>質問をスキップして調査を開始</span>
+              <span>{ui.clarifySkipToSearch}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -141,10 +185,10 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
                   <span className="font-semibold text-cyan-700 dark:text-cyan-400 flex items-center gap-1.5">
                     <HelpCircle className="w-3.5 h-3.5" />
                     <span>
-                      質問 {idx + 1} · {CATEGORY_LABEL[q.category] || '詳細設定'}
+                      {idx + 1}. {catMap[q.category] || catMap.direction}
                     </span>
                   </span>
-                  <span>{q.multiSelect ? '複数選択可' : '1つ選択'}</span>
+                  <span>{q.multiSelect ? ui.clarifyMultiSelect : ui.clarifySingleSelect}</span>
                 </div>
 
                 <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
@@ -159,7 +203,7 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => onSelectOption(q.id, opt.label, q.multiSelect)}
-                        className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                        className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-2.5 cursor-pointer ${
                           isSelected
                             ? 'bg-cyan-50 dark:bg-cyan-950/50 border-cyan-500 text-slate-900 dark:text-white'
                             : 'bg-slate-50/70 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 hover:border-cyan-400 text-slate-800 dark:text-slate-200'
@@ -198,14 +242,14 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
               htmlFor="clarification-note"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
-              追加で重視したい条件や要望があれば入力（任意）
+              {ui.clarifyNoteLabel}
             </label>
             <input
               id="clarification-note"
               type="text"
               value={customNote}
               onChange={(e) => onCustomNoteChange(e.target.value)}
-              placeholder="例: 専門用語はできるだけ日本語に言い換えてほしい、最新2025〜2026年の公式データを優先など"
+              placeholder={ui.clarifyNotePlaceholder}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500"
             />
           </div>
@@ -215,18 +259,18 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
             <button
               type="button"
               onClick={() => onStartResearch(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <SkipForward className="w-4 h-4" />
-              <span>質問をスキップしてすぐ調査</span>
+              <span>{ui.clarifySkipFooter}</span>
             </button>
 
             <button
               type="button"
               onClick={() => onStartResearch(false)}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-bold whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <span>この条件で芋づる式調査を開始</span>
+              <span>{ui.clarifyStartButton}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

@@ -19,6 +19,8 @@ import {
   fetchGoogleMapsGrounding,
   getHourlyRecentSearches,
   recordRecentSearch,
+  fetchWebImagesForQuery,
+  fetchDictionaryAndEncyclopediaGrounding,
 } from './gemini.ts';
 import { cosineSimilarity, similarityToPercent } from '../src/utils/similarity.ts';
 import {
@@ -29,6 +31,7 @@ import {
 import { verifyEvidencePoints } from '../src/utils/evidenceParser.ts';
 import {
   inferExpertiseFromAnswers,
+  inferResearchDepthFromAnswers,
   sortCitationsByAuthority,
   stripCitationsFromReportText,
 } from '../src/utils/researchHelpers.ts';
@@ -37,9 +40,16 @@ import type {
   CitationItem,
   ClarificationAnswer,
   ExpertiseLevel,
+  GlossaryTerm,
+  MapPlaceLink,
+  PictureItem,
+  PictureTabGroup,
   ReportFigure,
+  ReportSection,
   ResearchReport,
+  SiteSearchItem,
   SupportedLanguageCode,
+  WordEntry,
 } from '../src/types/search.ts';
 
 const upload = multer({
@@ -1319,17 +1329,23 @@ ${numberedSources}
     const langLabel = getTargetLanguageInstruction(targetLanguage);
 
     try {
-      const prompt = `あなたは調査設計アシスタントAIです。
-ユーザーが調べたいテーマとアップロード資料の内容を踏まえ、調査を最適化するための **選択式質問を 4〜7問（最大7問）** 生成してください。
+      const prompt = `あなたは、はじめて調べる人にも寄り添う親しみやすい調査ガイドAIです。
+ユーザーが調べたいテーマとアップロード資料の内容を踏まえ、調べる方向を決めるための **かんたんで選びやすい選択式質問を 4〜7問（最大7問）** 作ってください。
 
 【ユーザーの入力テーマ】: ${cleanQuery || '（添付資料を中心とした調査）'}
 ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 1200)}` : ''}
 【出力言語】: ${langLabel}
 
-【必須要件】
-1. 1問目は必ず「専門知識の有無・求める説明レベル（category: "expertise"）」を聞く質問にすること（選択肢に「初心者・入門」「実務・標準レベル」「専門家・技術詳細」のニュアンスを明記）。
-2. 2問目以降は「どの方面・観点を掘り下げるか（direction）」「範囲や地域の重視（scope）」「求める情報の種類（depth）」など、このテーマ特有の具体的な選択肢を用意すること。
-3. 質問数は最小4問、最大7問。各質問には3〜4個のわかりやすく短い選択肢（options）を設定すること。`;
+【言葉遣いの必須ルール（最重要）】
+- すべての質問文・選択肢(label)・補足説明(description)は、**中学生〜一般の人でもパッと見て意味がわかる「やさしい日常の言葉」**で書いてください。
+- 難しい専門用語・カタカナの横文字・堅苦しいビジネス用語は使わないでください（もし必要な言葉なら「〜（〇〇のこと）」のようにやさしく言い換えてください）。
+- 例：「技術的詳細度・アーキテクチャ要件」→ ✕ ／ 「どのくらいわかりやすく説明しますか？」→ ◎
+
+【質問の構成ルール】
+1. 1問目は必ず「このテーマについてどのくらい知っているか（category: "expertise"）」を聞くやさしい質問にすること。
+   選択肢には「はじめて調べる（専門用語なしでやさしく）」「だいたい知っている（大事なポイント中心）」「かなり詳しい（くわしい仕組みやデータまで）」のような親しみやすい表現を入れること。
+2. 2問目以降は「とくに知りたいこと（direction）」「くらべたい範囲や地域（scope）」「どんな形で知りたいか（depth）」など、このテーマに合わせた具体的な選択肢を用意すること。
+3. 質問数は4〜7問。各質問には3〜4個の短い選択肢（options）を設定すること。`;
 
       const response = await generateContentWithFallback({
         primaryModel: 'gemini-3.5-flash-lite',
@@ -1391,6 +1407,182 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
         return res.status(502).json({
           error: '確認質問の生成結果が空でした。再試行するか、スキップして調査を開始してください。',
         });
+      }
+
+      // Ensure there is always a friendly, plain-language search duration & depth question
+      const hasDurationQuestion = questions.some((q) => {
+        const textBlob = `${q.question} ${(q.options || []).map((o: any) => o.label || '').join(' ')}`;
+        return /時間|サクッと|じっくり|短時間|minute|hour|how long|how deep|quick|thorough|时长|시간|tiempo|temps|dauer/i.test(
+          textBlob
+        );
+      });
+      if (!hasDurationQuestion) {
+        const effortByLang: Record<
+          SupportedLanguageCode,
+          {
+            question: string;
+            options: { id: string; label: string; description: string }[];
+          }
+        > = {
+          ja: {
+            question:
+              '調べるのに、どのくらい時間をかけますか？（時間によって調べる資料の数と詳しさが変わります）',
+            options: [
+              {
+                id: 'effort_quick',
+                label: 'サクッと短時間で確認（要点中心）',
+                description: 'まずは大事なポイントだけを公式情報から素早くまとめます',
+              },
+              {
+                id: 'effort_standard',
+                label: 'ふつうの時間でバランスよく調査',
+                description: '公式サイトや論文など複数の視点からわかりやすく整理します',
+              },
+              {
+                id: 'effort_thorough',
+                label: 'じっくり時間をかけて多角的に深掘り',
+                description: 'より多くの公式サイト・論文・事例や課題まで幅広く集めて詳しくまとめます',
+              },
+            ],
+          },
+          en: {
+            question:
+              'How much time should we spend researching? (More time gathers more sources and deeper detail)',
+            options: [
+              {
+                id: 'effort_quick',
+                label: 'Quick check (key takeaways)',
+                description: 'Summarize the core points rapidly from trusted official sources',
+              },
+              {
+                id: 'effort_standard',
+                label: 'Standard balanced research',
+                description: 'Combine official docs and research papers cleanly',
+              },
+              {
+                id: 'effort_thorough',
+                label: 'Deep multi-angle investigation',
+                description: 'Collect wide academic papers, official reports, and contrasting views',
+              },
+            ],
+          },
+          zh: {
+            question: '希望花费多少时间进行检索？（时长会影响收集的资料数量与深度）',
+            options: [
+              {
+                id: 'effort_quick',
+                label: '快速浏览（核心要点）',
+                description: '从权威官方信息中快速提炼重点',
+              },
+              {
+                id: 'effort_standard',
+                label: '标准均衡检索',
+                description: '结合官方资料与论文进行清晰整理',
+              },
+              {
+                id: 'effort_thorough',
+                label: '深入多角度全面调研',
+                description: '广泛收集更多论文、官方报告及不同观点',
+              },
+            ],
+          },
+          ko: {
+            question: '검색에 얼마나 시간을 들일까요? (시간에 따라 수집 자료 수와 깊이가 달라집니다)',
+            options: [
+              {
+                id: 'effort_quick',
+                label: '빠르게 핵심만 확인',
+                description: '공식 정보를 중심으로 핵심 요약만 신속히 정리합니다',
+              },
+              {
+                id: 'effort_standard',
+                label: '표준 균형 조사',
+                description: '공식 자료와 논문을 균형 있게 정리합니다',
+              },
+              {
+                id: 'effort_thorough',
+                label: '시간을 들여 다각도 심층 조사',
+                description: '더 많은 공식 문서·논문·사례와 다양한 관점을 폭넓게 수집합니다',
+              },
+            ],
+          },
+          es: {
+            question:
+              '¿Cuánto tiempo quieres dedicar a la búsqueda? (Más tiempo reúne más fuentes y detalle)',
+            options: [
+              {
+                id: 'effort_quick',
+                label: 'Revisión rápida (puntos clave)',
+                description: 'Resume lo esencial rápidamente desde fuentes oficiales',
+              },
+              {
+                id: 'effort_standard',
+                label: 'Investigación equilibrada',
+                description: 'Combina documentos oficiales y estudios clave',
+              },
+              {
+                id: 'effort_thorough',
+                label: 'Análisis profundo multi-perspectiva',
+                description: 'Recopila amplios artículos académicos, informes y casos reales',
+              },
+            ],
+          },
+          fr: {
+            question:
+              'Combien de temps consacrer à la recherche ? (Plus de temps augmente le nombre et la richesse des sources)',
+            options: [
+              {
+                id: 'effort_quick',
+                label: 'Aperçu rapide (essentiel)',
+                description: 'Synthèse rapide à partir des sources officielles principales',
+              },
+              {
+                id: 'effort_standard',
+                label: 'Recherche équilibrée',
+                description: 'Croise documents officiels et études clés',
+              },
+              {
+                id: 'effort_thorough',
+                label: 'Exploration approfondie multi-angles',
+                description: 'Collecte un large éventail d’articles scientifiques et rapports officiels',
+              },
+            ],
+          },
+          de: {
+            question:
+              'Wie viel Zeit soll für die Recherche investiert werden? (Mehr Zeit sammelt mehr Quellen und Tiefe)',
+            options: [
+              {
+                id: 'effort_quick',
+                label: 'Schnellcheck (Kernpunkte)',
+                description: 'Fasst das Wichtigste rasch aus offiziellen Quellen zusammen',
+              },
+              {
+                id: 'effort_standard',
+                label: 'Ausgewogene Standard-Recherche',
+                description: 'Kombiniert offizielle Dokumente und Fachstudien übersichtlich',
+              },
+              {
+                id: 'effort_thorough',
+                label: 'Gründliche Tiefenanalyse',
+                description: 'Sammelt zahlreiche Fachartikel, offizielle Berichte und Gegenperspektiven',
+              },
+            ],
+          },
+        };
+        const chosenEffort = effortByLang[targetLanguage] || effortByLang.ja;
+        const effortQuestion = {
+          id: 'q_effort',
+          question: chosenEffort.question,
+          category: 'depth',
+          multiSelect: false,
+          options: chosenEffort.options,
+        };
+        const first = questions.slice(0, 1);
+        const rest = questions.slice(1, 6);
+        questions = [...first, effortQuestion, ...rest].slice(0, 7);
+      } else {
+        questions = questions.slice(0, 7);
       }
 
       return res.json({ questions });
@@ -1458,17 +1650,22 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
         label: '質問回答と専門レベル・調査方針を解析中',
       });
 
+      const researchDepth = inferResearchDepthFromAnswers(answers || []);
+      const perspectiveCount = researchDepth === 'quick' ? 2 : researchDepth === 'thorough' ? 4 : 3;
+      const scoreLimit = researchDepth === 'quick' ? 10 : researchDepth === 'thorough' ? 16 : 12;
+      const sourceLimit = researchDepth === 'quick' ? 6 : researchDepth === 'thorough' ? 11 : 9;
+
       const angleFocus = (answers || [])
-        .slice(1, 3)
+        .slice(1, 4)
         .flatMap((a) => a.selectedLabels)
         .join(' ');
       const expandedQuery = angleFocus ? `${cleanQuery} ${angleFocus}` : cleanQuery;
 
-      // Launch decision classification, initial web retrieval, and hop-query planning in parallel
+      // Launch decision classification, initial web retrieval, and multi-perspective query planning in parallel
       const hop1Promise = fetchDirectWebArticles(cleanQuery, targetLanguage);
       const hopQueriesPromise = generateContentWithFallback({
         primaryModel: 'gemini-3.5-flash-lite',
-        contents: `テーマ「${cleanQuery}」（着眼点: ${angleFocus || '総合'}）について、公式サイトや学術論文を芋づる式にたどるための検索キーワードを2つ、JSON配列 queries (string[]) で返してください。`,
+        contents: `テーマ「${cleanQuery}」（ユーザーの関心: ${angleFocus || '全体'}）について、公式サイト・公的機関・学術論文・事例と課題など「異なる視点」から幅広く資料を探すための検索キーワードを ${perspectiveCount} 個、JSON配列 queries (string[]) で返してください。`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1496,36 +1693,62 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
         expertiseLevel,
       });
 
+      const depthLabel =
+        researchDepth === 'quick'
+          ? '短時間・要点モード'
+          : researchDepth === 'thorough'
+          ? 'じっくり多角・深掘りモード'
+          : '標準バランスモード';
+
       sendEvent('step', {
         id: 'decision',
         status: 'done',
-        label: '質問回答と専門レベル・調査方針の解析完了',
-        detail: `対象レベル: ${expertiseLevel === 'beginner' ? '入門・基礎' : expertiseLevel === 'expert' ? '専門家向け' : '実務・標準'} / 分野: ${decisionIntent.topicDomain}${decisionIntent.needsMapsGrounding ? '（地域・Google Maps情報連携あり）' : ''}`,
+        label: '質問回答と調査方針の決定完了',
+        detail: `わかりやすいレベル: ${expertiseLevel === 'beginner' ? '入門・やさしく' : expertiseLevel === 'expert' ? 'くわしい専門解説' : '標準バランス'} / 調査規模: ${depthLabel} / 分野: ${decisionIntent.topicDomain}${decisionIntent.needsMapsGrounding ? '（地図情報連携あり）' : ''}`,
       });
 
       sendEvent('step', {
         id: 'chain_search',
         status: 'running',
-        label: '公式サイト・論文を芋づる式にWeb検索中',
+        label: `公式サイト・論文など様々な視点の資料を収集しています（${depthLabel}）`,
       });
 
-      const gsPromise = isGoogleSearchQuotaAvailable()
+      const gsOfficialPromise = isGoogleSearchQuotaAvailable()
         ? withTimeout(
             ai.models.generateContent({
               model: 'gemini-4-hydrogen',
-              contents: `Find authoritative official websites, government documentation, and peer-reviewed papers about "${expandedQuery}".`,
+              contents: `Find authoritative official websites, government/institutional reports, and peer-reviewed academic papers about "${expandedQuery}". Prioritize diverse primary sources.`,
               config: {
                 thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                 tools: [{ googleSearch: {} }],
               },
             }),
             7000,
-            'ResearchFlow googleSearch'
+            'ResearchFlow googleSearch official'
           ).catch((err: any) => {
             markGoogleSearchQuotaError(err);
             return null;
           })
         : Promise.resolve(null);
+
+      const gsBroadPromise =
+        researchDepth === 'thorough' && isGoogleSearchQuotaAvailable()
+          ? withTimeout(
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: `Find comparative studies, real-world case studies, statistics, and critical viewpoints or limitations about "${cleanQuery}".`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  tools: [{ googleSearch: {} }],
+                },
+              }),
+              7000,
+              'ResearchFlow googleSearch broad'
+            ).catch((err: any) => {
+              markGoogleSearchQuotaError(err);
+              return null;
+            })
+          : Promise.resolve(null);
 
       const mapsPromise = decisionIntent.needsMapsGrounding
         ? withTimeout(fetchGoogleMapsGrounding(expandedQuery, latLng), 6000, 'GoogleMaps Grounding').catch(() => ({
@@ -1536,22 +1759,26 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
 
       const [hop1Articles, hopQueriesRes] = await Promise.all([hop1Promise, hopQueriesPromise]);
       const parsedHopQueries = parseJsonFromText<{ queries?: string[] }>(hopQueriesRes?.text || '');
-      const secondaryQuery =
-        parsedHopQueries?.queries?.[0] || `${extractCompactKeywords(cleanQuery)} official paper`;
-      const tertiaryQuery = parsedHopQueries?.queries?.[1];
+      const plannedQueries = (
+        Array.isArray(parsedHopQueries?.queries) && parsedHopQueries.queries.length > 0
+          ? parsedHopQueries.queries
+          : [
+              `${extractCompactKeywords(cleanQuery)} official paper`,
+              `${extractCompactKeywords(cleanQuery)} 課題 比較 事例`,
+            ]
+      ).slice(0, perspectiveCount);
 
-      const [hop2Articles, hop3Articles, mapsRes, gsRes] = await Promise.all([
-        fetchDirectWebArticles(secondaryQuery, targetLanguage),
-        hop1Articles.length < 4 && tertiaryQuery && tertiaryQuery !== secondaryQuery
-          ? fetchDirectWebArticles(tertiaryQuery, targetLanguage)
-          : Promise.resolve([]),
+      const [multiHopLists, mapsRes, gsRes, gsBroadRes] = await Promise.all([
+        Promise.all(plannedQueries.map((pq) => fetchDirectWebArticles(pq, targetLanguage))),
         mapsPromise,
-        gsPromise,
+        gsOfficialPromise,
+        gsBroadPromise,
       ]);
 
       const groundingSources: { title: string; url: string; domain: string; snippet: string }[] = [];
-      if (gsRes) {
-        const chunks = (gsRes.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
+      for (const gsItem of [gsRes, gsBroadRes]) {
+        if (!gsItem) continue;
+        const chunks = (gsItem.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
         const resolved = await Promise.all(
           chunks.filter((c) => c.web?.uri).slice(0, 8).map(async (c) => {
             const realUrl = (await resolveRealUrl(c.web.uri)) || c.web.uri;
@@ -1583,7 +1810,7 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
           });
         }
       }
-      for (const item of [...hop1Articles, ...hop2Articles, ...hop3Articles]) {
+      for (const item of [hop1Articles, ...multiHopLists].flat()) {
         if (!candidateMap.has(item.url)) {
           candidateMap.set(item.url, item);
         }
@@ -1605,7 +1832,7 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
       sendEvent('step', {
         id: 'chain_search',
         status: 'done',
-        label: `芋づる式Web収集完了（${candidates.length}件の候補を発見）`,
+        label: `多角的なWeb資料収集完了（${candidates.length}件の候補を発見）`,
       });
 
       sendEvent('step', {
@@ -1614,7 +1841,7 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
         label: '公式サイト・論文の信頼性評価と本文書抜・図表抽出中',
       });
 
-      const decisionScores = await scoreSourcesWithDecisionApi(cleanQuery, candidates);
+      const decisionScores = await scoreSourcesWithDecisionApi(cleanQuery, candidates, scoreLimit);
 
       const scoredCandidates = candidates
         .map((c) => {
@@ -1632,29 +1859,48 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
           return b.authorityScore - a.authorityScore;
         });
 
-      const topSources = scoredCandidates.slice(0, 6);
-      const pageExtracts = await Promise.all(
-        topSources.map(async (src) => {
-          const { plainText, imageUrls } = await fetchPageDetailsAndFigures(src.url);
-          return {
-            src,
-            plainText: plainText || src.snippet,
-            imageUrls,
-          };
-        })
-      );
+      const topSources = scoredCandidates.slice(0, sourceLimit);
+      const [pageExtracts, webImagesFallback] = await Promise.all([
+        Promise.all(
+          topSources.map(async (src) => {
+            const { plainText, imageUrls } = await fetchPageDetailsAndFigures(src.url);
+            return {
+              src,
+              plainText: plainText || src.snippet,
+              imageUrls,
+            };
+          })
+        ),
+        fetchWebImagesForQuery(cleanQuery, targetLanguage, 6).catch(() => [] as PictureItem[]),
+      ]);
 
       const collectedFigures: ReportFigure[] = [];
+      const seenFigureUrls = new Set<string>();
       for (const entry of pageExtracts) {
         if (collectedFigures.length >= 4) break;
         const fig = entry.imageUrls[0];
-        if (fig) {
+        if (fig && !seenFigureUrls.has(fig.imageUrl)) {
+          seenFigureUrls.add(fig.imageUrl);
           collectedFigures.push({
             id: `fig-${collectedFigures.length + 1}`,
             imageUrl: fig.imageUrl,
             caption: fig.alt && fig.alt.length > 4 ? fig.alt : `${entry.src.title} の解説図版`,
             sourceTitle: entry.src.title,
             sourceUrl: entry.src.url,
+            fallbackDiagramType: collectedFigures.length % 2 === 0 ? 'architecture' : 'process',
+          });
+        }
+      }
+      for (const img of webImagesFallback) {
+        if (collectedFigures.length >= 4) break;
+        if (!seenFigureUrls.has(img.imageUrl)) {
+          seenFigureUrls.add(img.imageUrl);
+          collectedFigures.push({
+            id: `fig-${collectedFigures.length + 1}`,
+            imageUrl: img.thumbnailUrl || img.imageUrl,
+            caption: img.title || `${cleanQuery} に関する図版・写真`,
+            sourceTitle: img.sourceTitle || img.domain,
+            sourceUrl: img.sourceUrl || img.imageUrl,
             fallbackDiagramType: collectedFigures.length % 2 === 0 ? 'architecture' : 'process',
           });
         }
@@ -2066,6 +2312,764 @@ ${corpus}
     } catch (err: any) {
       console.error('[CanvasSynthesize] Error:', err?.message);
       return res.status(500).json({ error: err?.message || 'Canvas synthesis failed' });
+    }
+  });
+
+  // 14. AXOVARA [PICTURES]: Search images with "+1 keyword" sub-tabs
+  app.post('/api/pictures', async (req: Request, res: Response) => {
+    const { query = '', targetLanguage = 'ja' } = req.body as {
+      query?: string;
+      targetLanguage?: SupportedLanguageCode;
+    };
+    const cleanQuery = String(query || '').trim();
+    if (!cleanQuery) {
+      return res.status(400).json({ error: 'Picture search keyword is required' });
+    }
+    const langLabel = getTargetLanguageInstruction(targetLanguage);
+
+    try {
+      let addedWords: string[] = [];
+      if (hasGeminiKey()) {
+        try {
+          const tabPlan = await withTimeout(
+            generateContentWithFallback({
+              primaryModel: 'gemini-3.5-flash-lite',
+              contents: `画像検索キーワード「${cleanQuery}」に対して、後ろに「単語を1つだけ」足して画像を探しやすくする追加キーワードを4〜5個（重複なし）提案してください。
+出力言語: ${langLabel}
+例: 入力が「富士山」なら ["絶景", "夜景", "歴史", "図解", "浮世絵"] のように1語だけ返す。`,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    addedKeywords: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: ['addedKeywords'],
+                },
+              },
+            }),
+            5500,
+            'Pictures tab expansion'
+          );
+          const parsed = parseJsonFromText<{ addedKeywords?: string[] }>(tabPlan.text || '');
+          if (Array.isArray(parsed?.addedKeywords)) {
+            addedWords = Array.from(
+              new Set(
+                parsed.addedKeywords
+                  .map((w) => String(w || '').trim())
+                  .filter((w) => w.length > 0 && w.toLowerCase() !== cleanQuery.toLowerCase())
+              )
+            ).slice(0, 5);
+          }
+        } catch {
+          // Fallback suffixes below
+        }
+      }
+
+      if (addedWords.length === 0) {
+        addedWords = targetLanguage === 'ja'
+          ? ['全体', '図解', '歴史', 'イラスト']
+          : ['overview', 'diagram', 'history', 'illustration'];
+      }
+
+      const tabSpecs = [
+        { id: 'tab-base', addedKeyword: '', query: cleanQuery, label: cleanQuery },
+        ...addedWords.map((word, idx) => ({
+          id: `tab-${idx + 1}`,
+          addedKeyword: word,
+          query: `${cleanQuery} ${word}`,
+          label: `${cleanQuery} ${word}`,
+        })),
+      ];
+
+      const tabs: PictureTabGroup[] = await Promise.all(
+        tabSpecs.map(async (spec) => {
+          const images = await fetchWebImagesForQuery(spec.query, targetLanguage, 12);
+          return {
+            id: spec.id,
+            label: spec.label,
+            addedKeyword: spec.addedKeyword,
+            query: spec.query,
+            images,
+          };
+        })
+      );
+
+      // Supplement sparse secondary tabs cleanly if base tab succeeded
+      const baseImages = tabs[0]?.images || [];
+      for (let i = 1; i < tabs.length; i++) {
+        if (tabs[i].images.length === 0 && baseImages.length > 0) {
+          const offset = (i * 2) % baseImages.length;
+          tabs[i].images = [...baseImages.slice(offset), ...baseImages.slice(0, offset)].slice(0, 6);
+        }
+      }
+
+      return res.json({
+        query: cleanQuery,
+        tabs,
+      });
+    } catch (err: any) {
+      console.error('[Pictures] Error:', err?.message);
+      return res.status(500).json({ error: err?.message || 'Picture search failed' });
+    }
+  });
+
+  // 14b. AXOVARA [PICTURES]: Add a single custom "+1 keyword" tab
+  app.post('/api/pictures/tab', async (req: Request, res: Response) => {
+    const { baseQuery = '', addedKeyword = '', targetLanguage = 'ja' } = req.body as {
+      baseQuery?: string;
+      addedKeyword?: string;
+      targetLanguage?: SupportedLanguageCode;
+    };
+    const cleanBase = String(baseQuery || '').trim();
+    const cleanAdded = String(addedKeyword || '').trim();
+    if (!cleanBase || !cleanAdded) {
+      return res.status(400).json({ error: 'Base query and added keyword are required' });
+    }
+    const combinedQuery = `${cleanBase} ${cleanAdded}`;
+    try {
+      let images = await fetchWebImagesForQuery(combinedQuery, targetLanguage, 12);
+      if (images.length < 4) {
+        const extra = await fetchWebImagesForQuery(cleanBase, targetLanguage, 12);
+        const seen = new Set(images.map((img) => img.imageUrl.toLowerCase()));
+        for (const item of extra) {
+          if (images.length >= 12) break;
+          if (!seen.has(item.imageUrl.toLowerCase())) {
+            seen.add(item.imageUrl.toLowerCase());
+            images.push(item);
+          }
+        }
+      }
+      const tab: PictureTabGroup = {
+        id: `tab-custom-${Date.now()}`,
+        label: combinedQuery,
+        addedKeyword: cleanAdded,
+        query: combinedQuery,
+        images,
+      };
+      return res.json({ tab });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to load custom picture tab' });
+    }
+  });
+
+  // 15. AXOVARA [WORDS]: Dictionary & Terminology Lookup (word, phonetics, meaning, examples, citations)
+  app.post('/api/words', async (req: Request, res: Response) => {
+    if (!hasGeminiKey()) {
+      return res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
+    }
+    const { query = '', targetLanguage = 'ja' } = req.body as {
+      query?: string;
+      targetLanguage?: SupportedLanguageCode;
+    };
+    const cleanQuery = String(query || '').trim();
+    if (!cleanQuery) {
+      return res.status(400).json({ error: 'Word or term is required' });
+    }
+    const langLabel = getTargetLanguageInstruction(targetLanguage);
+
+    try {
+      const groundingPromise = fetchDictionaryAndEncyclopediaGrounding(cleanQuery, targetLanguage);
+      const gsPromise = isGoogleSearchQuotaAvailable()
+        ? withTimeout(
+            ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: `Find accurate dictionary definitions, pronunciation (IPA/phonetics), authentic usage examples, and authoritative reference sources for "${cleanQuery}".`,
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+            6500,
+            'Words googleSearch'
+          ).catch((err: any) => {
+            markGoogleSearchQuotaError(err);
+            return null;
+          })
+        : Promise.resolve(null);
+
+      const [dictSources, gsRes] = await Promise.all([groundingPromise, gsPromise]);
+
+      const extraSources: { title: string; url: string; domain: string; excerpt: string }[] = [];
+      if (gsRes) {
+        const chunks = (gsRes.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
+        const resolved = await Promise.all(
+          chunks.filter((c) => c.web?.uri).slice(0, 5).map(async (c) => {
+            const realUrl = (await resolveRealUrl(c.web.uri)) || c.web.uri;
+            if (!isSafeExternalUrl(realUrl) || isGoogleSearchOrRedirectUrl(realUrl)) return null;
+            return {
+              title: String(c.web.title || extractDomain(realUrl)),
+              url: realUrl,
+              domain: extractDomain(realUrl),
+              excerpt: (gsRes.text || '').slice(0, 180) || `${c.web.title} の用語解説・用例`,
+            };
+          })
+        );
+        for (const r of resolved) {
+          if (r && !dictSources.some((d) => d.url === r.url)) {
+            extraSources.push(r);
+          }
+        }
+      }
+
+      const allSources = [...dictSources, ...extraSources].slice(0, 8);
+      const sourceContext = allSources
+        .map(
+          (s, i) =>
+            `[${i + 1}] ${s.title} (${s.url})\n抜粋: ${s.excerpt}${
+              'phoneticHint' in s && s.phoneticHint ? `\n発音記号ヒント: ${s.phoneticHint}` : ''
+            }${
+              'examplesHint' in s && Array.isArray(s.examplesHint) && s.examplesHint.length > 0
+                ? `\n例文ヒント: ${s.examplesHint.join(' / ')}`
+                : ''
+            }`
+        )
+        .join('\n\n');
+
+      const synthesisRes = await generateContentWithFallback({
+        primaryModel: 'gemini-3.5-flash-lite',
+        contents: `あなたはわかりやすい辞書・用語解説AI「Axovara [WORDS]」です。
+ユーザーが調べた単語・用語「${cleanQuery}」について、${langLabel} で以下の構造化JSON（entries配列: メインの語 1件＋関連性の高い重要語があれば最大2件追加、計1〜3件）を作成してください。
+
+【参照できる実在辞書・Web情報】:
+${sourceContext || '一般的な確立された言語・辞書知識および参考リンクを参照'}
+
+【各エントリの必須項目】
+- word: 単語・用語（例: ephemeral, レジリエンス）
+- readingOrPartOfSpeech: 品詞や読み・分野（例: 形容詞 · 英語 / 名詞 · IT）
+- phonetics: 発音記号（英語・外来語ならIPA記号 /ɪˈfem.ər.əl/ や /ˈkɒn.tekst/、日本語用語なら読みかな・アクセントガイド例: /りょうし・もつれ/）
+- meaning: やさしく端的な意味の説明（専門用語をかみ砕いてわかりやすく）
+- detailedMeanings: ニュアンスの違いや複数の意味がある場合の補足リスト（2〜3個）
+- examples: 実際の使い方がわかる自然な例文（2〜3個、{ sentence: 例文, translation: 意味・日本語訳 }）
+- citations: 上記の【参照できる実在辞書・Web情報】の中から、実際に引用した実在URLのみを含めること（URLを創作しないこと）
+- relatedWords: 合わせて覚えると便利な関連語・類義語（3〜5個）`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              entries: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    word: { type: Type.STRING },
+                    readingOrPartOfSpeech: { type: Type.STRING },
+                    phonetics: { type: Type.STRING },
+                    meaning: { type: Type.STRING },
+                    detailedMeanings: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    examples: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          sentence: { type: Type.STRING },
+                          translation: { type: Type.STRING },
+                        },
+                        required: ['sentence'],
+                      },
+                    },
+                    citations: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          title: { type: Type.STRING },
+                          url: { type: Type.STRING },
+                          excerpt: { type: Type.STRING },
+                        },
+                        required: ['title', 'url', 'excerpt'],
+                      },
+                    },
+                    relatedWords: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  },
+                  required: ['word', 'phonetics', 'meaning', 'examples', 'citations'],
+                },
+              },
+            },
+            required: ['entries'],
+          },
+        },
+      });
+
+      const parsed = parseJsonFromText<{ entries?: any[] }>(synthesisRes.text || '');
+      const rawEntries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+
+      const entries: WordEntry[] = rawEntries.slice(0, 3).map((e, idx) => {
+        const safeCitations = (Array.isArray(e.citations) ? e.citations : [])
+          .filter((c: any) => c && typeof c.url === 'string' && isSafeExternalUrl(c.url) && !isGoogleSearchOrRedirectUrl(c.url))
+          .map((c: any) => ({
+            title: String(c.title || extractDomain(c.url)),
+            url: String(c.url),
+            domain: extractDomain(c.url),
+            excerpt: String(c.excerpt || ''),
+          }));
+
+        const finalCitations =
+          safeCitations.length > 0
+            ? safeCitations
+            : allSources.slice(0, 2).map((s) => ({
+                title: s.title,
+                url: s.url,
+                domain: s.domain,
+                excerpt: s.excerpt,
+              }));
+
+        return {
+          id: `word-${Date.now()}-${idx}`,
+          word: String(e.word || cleanQuery),
+          readingOrPartOfSpeech: String(e.readingOrPartOfSpeech || '用語'),
+          phonetics: String(e.phonetics || `/${cleanQuery}/`),
+          meaning: String(e.meaning || ''),
+          detailedMeanings: Array.isArray(e.detailedMeanings) ? e.detailedMeanings.map(String) : [],
+          examples: Array.isArray(e.examples)
+            ? e.examples.map((ex: any) => ({
+                sentence: String(ex.sentence || ''),
+                translation: ex.translation ? String(ex.translation) : undefined,
+              }))
+            : [],
+          citations: finalCitations,
+          relatedWords: Array.isArray(e.relatedWords) ? e.relatedWords.map(String) : [],
+        };
+      });
+
+      if (entries.length === 0) {
+        return res.status(502).json({ error: '単語・用語の情報をうまく整理できませんでした。別の言い回しでお試しください。' });
+      }
+
+      return res.json({
+        query: cleanQuery,
+        entries,
+      });
+    } catch (err: any) {
+      console.error('[Words] Error:', err?.message);
+      return res.status(500).json({ error: err?.message || 'Word lookup failed' });
+    }
+  });
+
+  // 16. AXOVARA [SITES]: Classic Google-style Web Results (siteName, title, url, keyword-matched excerpt)
+  app.post('/api/sites', async (req: Request, res: Response) => {
+    const { query = '', targetLanguage = 'ja' } = req.body as {
+      query?: string;
+      targetLanguage?: SupportedLanguageCode;
+    };
+    const cleanQuery = String(query || '').trim();
+    if (!cleanQuery) {
+      return res.status(400).json({ error: 'Search keyword is required' });
+    }
+    const langLabel = getTargetLanguageInstruction(targetLanguage);
+
+    try {
+      const directPromise = fetchDirectWebArticles(cleanQuery, targetLanguage);
+      const gsPromise =
+        hasGeminiKey() && isGoogleSearchQuotaAvailable()
+          ? withTimeout(
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: `Search the web using googleSearch for "${cleanQuery}". Return relevant real webpages across official sites, documentation, and informational pages.`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  tools: [{ googleSearch: {} }],
+                },
+              }),
+              6500,
+              'Sites googleSearch'
+            ).catch((err: any) => {
+              markGoogleSearchQuotaError(err);
+              return null;
+            })
+          : Promise.resolve(null);
+
+      const [directArticles, gsRes] = await Promise.all([directPromise, gsPromise]);
+
+      const candidateMap = new Map<
+        string,
+        { siteName: string; title: string; url: string; domain: string; snippet: string }
+      >();
+
+      if (gsRes) {
+        const chunks = (gsRes.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
+        const resolved = await Promise.all(
+          chunks.filter((c) => c.web?.uri).slice(0, 10).map(async (c) => {
+            const realUrl = (await resolveRealUrl(c.web.uri)) || c.web.uri;
+            if (!isSafeExternalUrl(realUrl) || isGoogleSearchOrRedirectUrl(realUrl)) return null;
+            const dom = extractDomain(realUrl);
+            return {
+              siteName: dom,
+              title: String(c.web.title || dom),
+              url: realUrl,
+              domain: dom,
+              snippet: `${c.web.title || cleanQuery} に関するWebページ情報`,
+            };
+          })
+        );
+        for (const r of resolved) {
+          if (r && !candidateMap.has(r.url)) {
+            candidateMap.set(r.url, r);
+          }
+        }
+      }
+
+      for (const art of directArticles) {
+        if (!candidateMap.has(art.url)) {
+          candidateMap.set(art.url, {
+            siteName: art.source || art.domain,
+            title: art.title,
+            url: art.url,
+            domain: art.domain,
+            snippet: art.snippet,
+          });
+        }
+      }
+
+      const rawList = Array.from(candidateMap.values()).slice(0, 12);
+      if (rawList.length === 0) {
+        return res.json({
+          query: cleanQuery,
+          items: [],
+          totalNote: '一致するサイトが見つかりませんでした。キーワードを変えてお試しください。',
+        });
+      }
+
+      // Fetch real page excerpts in parallel for top 8 candidates
+      const enriched = await Promise.all(
+        rawList.map(async (item, idx) => {
+          const pageText = idx < 8 ? await fetchPagePlainText(item.url) : '';
+          return {
+            ...item,
+            bodyExcerpt: pageText ? pageText.slice(0, 700) : item.snippet,
+          };
+        })
+      );
+
+      let items: SiteSearchItem[] = enriched.map((e, idx) => ({
+        id: `site-${Date.now()}-${idx}`,
+        siteName: e.siteName,
+        title: e.title,
+        url: e.url,
+        domain: e.domain,
+        excerpt: e.bodyExcerpt.slice(0, 220),
+        matchedKeywords: cleanQuery.split(/[\s,、　]+/).filter((w) => w.length >= 2).slice(0, 5),
+      }));
+
+      // Let Gemini pick crisp siteName + keyword-relevant excerpt from actual fetched text
+      if (hasGeminiKey()) {
+        try {
+          const siteCorpus = enriched
+            .map(
+              (e, i) =>
+                `[${i}] DOMAIN: ${e.domain} | TITLE: ${e.title} | URL: ${e.url}\nTEXT: ${e.bodyExcerpt.slice(0, 450)}`
+            )
+            .join('\n---\n');
+
+          const refineRes = await withTimeout(
+            generateContentWithFallback({
+              primaryModel: 'gemini-3.5-flash-lite',
+              contents: `検索キーワード「${cleanQuery}」に対して、以下の各Webサイトから「わかりやすいサイト名（siteName）」「タイトル（必要なら ${langLabel} に整形）」「キーワードに最も適する部分の書抜（excerpt：実在本文の該当箇所を80〜160字で抜き出し、${langLabel} で読みやすく整える）」をJSON配列 items で返してください。URLやインデックス index は元のまま変更しないでください。\n\n${siteCorpus}`,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    items: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          index: { type: Type.INTEGER },
+                          siteName: { type: Type.STRING },
+                          title: { type: Type.STRING },
+                          excerpt: { type: Type.STRING },
+                          matchedKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        },
+                        required: ['index', 'siteName', 'title', 'excerpt'],
+                      },
+                    },
+                  },
+                  required: ['items'],
+                },
+              },
+            }),
+            8000,
+            'Sites excerpt extraction'
+          );
+
+          const parsed = parseJsonFromText<{ items?: any[] }>(refineRes.text || '');
+          if (Array.isArray(parsed?.items) && parsed.items.length > 0) {
+            const byIndex = new Map<number, any>(parsed.items.map((x) => [Number(x.index), x]));
+            items = enriched.map((orig, idx) => {
+              const ref = byIndex.get(idx);
+              return {
+                id: `site-${Date.now()}-${idx}`,
+                siteName: String(ref?.siteName || orig.siteName),
+                title: String(ref?.title || orig.title),
+                url: orig.url,
+                domain: orig.domain,
+                excerpt: String(ref?.excerpt || orig.bodyExcerpt.slice(0, 200)),
+                matchedKeywords: Array.isArray(ref?.matchedKeywords)
+                  ? ref.matchedKeywords.map(String)
+                  : cleanQuery.split(/[\s,、　]+/).filter((w) => w.length >= 2).slice(0, 5),
+              };
+            });
+          }
+        } catch {
+          // Keep clean fallback extracted excerpts
+        }
+      }
+
+      return res.json({
+        query: cleanQuery,
+        items,
+        totalNote: String(items.length),
+      });
+    } catch (err: any) {
+      console.error('[Sites] Error:', err?.message);
+      return res.status(500).json({ error: err?.message || 'Site search failed' });
+    }
+  });
+
+  // 13. [RESEARCH] Continuous Related Search & Report Addendum (/api/research-append)
+  app.post('/api/research-append', async (req: Request, res: Response) => {
+    if (!hasGeminiKey()) {
+      return res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
+    }
+
+    const {
+      followUpQuery = '',
+      baseQuery = '',
+      expertiseLevel = 'intermediate',
+      targetLanguage = 'ja',
+    } = req.body as {
+      followUpQuery?: string;
+      baseQuery?: string;
+      expertiseLevel?: ExpertiseLevel;
+      targetLanguage?: SupportedLanguageCode;
+    };
+
+    const cleanFollowUp = String(followUpQuery || '').trim();
+    if (!cleanFollowUp) {
+      return res.status(400).json({ error: 'Follow-up search query is required.' });
+    }
+
+    const combinedQuery = baseQuery.trim()
+      ? `${baseQuery.trim()} ${cleanFollowUp}`
+      : cleanFollowUp;
+    const langInstruction = getTargetLanguageInstruction(targetLanguage);
+
+    try {
+      const [searchRes, webImages] = await Promise.all([
+        withTimeout(
+          generateContentWithFallback({
+            primaryModel: 'gemini-4-hydrogen',
+            contents: `次の追加調査テーマについて、信頼できる公式資料・学術論文・一次情報を優先して調べ、要点をまとめてください。
+元テーマ: "${baseQuery}"
+追加調査テーマ: "${cleanFollowUp}"
+出力言語: ${langInstruction}`,
+            config: {
+              tools: [{ googleSearch: {} }],
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          }),
+          24000,
+          'Research append Google Search'
+        ),
+        fetchWebImagesForQuery(cleanFollowUp, targetLanguage, 2).catch(() => [] as PictureItem[]),
+      ]);
+
+      const groundingChunks =
+        searchRes.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const rawCandidates: { title: string; url: string; domain: string }[] = [];
+      const seenUrls = new Set<string>();
+
+      for (const chunk of groundingChunks) {
+        if (chunk.web?.uri && isSafeExternalUrl(chunk.web.uri)) {
+          const resolved = await resolveRealUrl(chunk.web.uri);
+          if (!resolved || !isSafeExternalUrl(resolved) || isGoogleSearchOrRedirectUrl(resolved)) continue;
+          const norm = resolved.toLowerCase();
+          if (seenUrls.has(norm)) continue;
+          seenUrls.add(norm);
+          rawCandidates.push({
+            title: String(chunk.web.title || extractDomain(resolved)),
+            url: resolved,
+            domain: extractDomain(resolved),
+          });
+        }
+        if (rawCandidates.length >= 6) break;
+      }
+
+      if (rawCandidates.length < 3) {
+        const directFallback = (await fetchDirectWebArticles(combinedQuery, targetLanguage).catch(() => [])).slice(0, 4);
+        for (const df of directFallback) {
+          if (!isSafeExternalUrl(df.url)) continue;
+          const norm = df.url.toLowerCase();
+          if (seenUrls.has(norm)) continue;
+          seenUrls.add(norm);
+          rawCandidates.push({
+            title: df.title,
+            url: df.url,
+            domain: df.domain,
+          });
+        }
+      }
+
+      const topSources = rawCandidates.slice(0, 5);
+      const fetchedDetails = await Promise.all(
+        topSources.map((src) =>
+          withTimeout(
+            fetchPageDetailsAndFigures(src.url),
+            2400,
+            'Append page fetch'
+          ).catch(() => ({
+            plainText: '',
+            imageUrls: [] as { imageUrl: string; alt: string }[],
+          }))
+        )
+      );
+
+      const citations: CitationItem[] = topSources.map((src, idx) => {
+        const det = fetchedDetails[idx];
+        const lowerUrl = src.url.toLowerCase();
+        const isPaper =
+          lowerUrl.includes('arxiv') ||
+          lowerUrl.includes('scholar') ||
+          lowerUrl.includes('doi.org') ||
+          lowerUrl.includes('nature.com') ||
+          lowerUrl.includes('pubmed') ||
+          lowerUrl.includes('jstage');
+        const isOfficial =
+          lowerUrl.includes('.gov') ||
+          lowerUrl.includes('.go.jp') ||
+          lowerUrl.includes('.edu') ||
+          lowerUrl.includes('.ac.jp') ||
+          lowerUrl.includes('docs.');
+        return {
+          id: `cit-append-${Date.now()}-${idx}`,
+          title: src.title,
+          url: src.url,
+          domain: src.domain,
+          sourceCategory: isPaper ? 'paper' : isOfficial ? 'official' : 'benchmark',
+          authorityScore: isOfficial ? 93 : isPaper ? 92 : 84,
+          isOfficialOrPaper: isPaper || isOfficial,
+          excerpt:
+            (det.plainText ? det.plainText.slice(0, 240) : '') ||
+            `${src.title} (${src.domain}) の関連記述。`,
+          chainStepLabel: cleanFollowUp,
+        };
+      });
+
+      const pageFigures: ReportFigure[] = [];
+      for (let i = 0; i < topSources.length; i++) {
+        for (const img of fetchedDetails[i].imageUrls || []) {
+          if (pageFigures.length >= 2) break;
+          pageFigures.push({
+            id: `fig-append-${Date.now()}-${pageFigures.length}`,
+            imageUrl: img.imageUrl,
+            caption: img.alt || `${cleanFollowUp} (${topSources[i].domain})`,
+            sourceTitle: topSources[i].title,
+            sourceUrl: topSources[i].url,
+            fallbackDiagramType: 'process',
+          });
+        }
+      }
+      for (const wi of webImages) {
+        if (pageFigures.length >= 2) break;
+        if (!pageFigures.some((f) => f.imageUrl === wi.imageUrl)) {
+          pageFigures.push({
+            id: `fig-append-web-${Date.now()}-${pageFigures.length}`,
+            imageUrl: wi.imageUrl,
+            caption: wi.title || cleanFollowUp,
+            sourceTitle: wi.sourceTitle || wi.domain,
+            sourceUrl: wi.sourceUrl,
+            fallbackDiagramType: 'architecture',
+          });
+        }
+      }
+
+      const sourcePromptNotes = citations
+        .map((c, idx) => `[${idx + 1}] ${c.title} (${c.url})\n抜粋: ${c.excerpt}`)
+        .join('\n\n');
+
+      const sectionGen = await withTimeout(
+        generateContentWithFallback({
+          primaryModel: 'gemini-4-hydrogen',
+          contents: `あなたは丁寧でわかりやすい調査ライターです。以下の追加調査テーマについて、既存レポートにそのまま追記できる新しい1セクションと用語補足をJSONで作成してください。
+
+【ルール】
+- 出力言語: ${langInstruction}
+- 説明レベル: ${expertiseLevel === 'beginner' ? '専門用語を避けてやさしい日常語で' : expertiseLevel === 'expert' ? '根拠・技術仕様を精密に' : 'わかりやすくバランスよく'}
+- 本文(body)や見出し(heading)には「[1]」「[出典]」「https://...」などのインライン引用表記を入れない（引用元タブで別管理するため）
+
+元テーマ: "${baseQuery}"
+追加テーマ: "${cleanFollowUp}"
+調査メモ:
+${(searchRes.text || '').slice(0, 2600)}
+
+参考ソース:
+${sourcePromptNotes}`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                heading: { type: Type.STRING },
+                body: { type: Type.STRING },
+                keyTakeaway: { type: Type.STRING },
+                glossary: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      term: { type: Type.STRING },
+                      explanation: { type: Type.STRING },
+                    },
+                    required: ['term', 'explanation'],
+                  },
+                },
+              },
+              required: ['heading', 'body', 'keyTakeaway'],
+            },
+          },
+        }),
+        20000,
+        'Research append section generation'
+      );
+
+      const parsed = parseJsonFromText<{
+        heading?: string;
+        body?: string;
+        keyTakeaway?: string;
+        glossary?: GlossaryTerm[];
+      }>(sectionGen.text || '');
+
+      const section: ReportSection = {
+        id: `sec-append-${Date.now()}`,
+        heading: stripCitationsFromReportText(parsed?.heading || cleanFollowUp),
+        body: stripCitationsFromReportText(
+          parsed?.body || (searchRes.text || '').slice(0, 1200)
+        ),
+        keyTakeaway: parsed?.keyTakeaway
+          ? stripCitationsFromReportText(parsed.keyTakeaway)
+          : undefined,
+      };
+
+      const glossary: GlossaryTerm[] = Array.isArray(parsed?.glossary)
+        ? parsed.glossary
+            .filter((g) => g?.term && g?.explanation)
+            .slice(0, 3)
+        : [];
+
+      return res.json({
+        section,
+        citations: sortCitationsByAuthority(citations),
+        figures: pageFigures,
+        glossary,
+      });
+    } catch (err: any) {
+      console.error('[ResearchAppend] Error:', err?.message);
+      return res.status(500).json({ error: err?.message || 'Failed to append research material' });
     }
   });
 

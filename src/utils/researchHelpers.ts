@@ -79,6 +79,9 @@ export function inferExpertiseFromAnswers(
     joined.includes('入門') ||
     joined.includes('基礎') ||
     joined.includes('はじめて') ||
+    joined.includes('やさしく') ||
+    joined.includes('専門用語なし') ||
+    joined.includes('ゼロから') ||
     joined.includes('beginner')
   ) {
     return 'beginner';
@@ -89,11 +92,49 @@ export function inferExpertiseFromAnswers(
     joined.includes('研究者') ||
     joined.includes('上級') ||
     joined.includes('実装') ||
+    joined.includes('くわしい仕組み') ||
+    joined.includes('しっかり') ||
     joined.includes('expert')
   ) {
     return 'expert';
   }
   return fallback;
+}
+
+export type ResearchDepth = 'quick' | 'standard' | 'thorough';
+
+/**
+ * Infers user's desired search time & thoroughness from clarification answers.
+ */
+export function inferResearchDepthFromAnswers(
+  answers: { questionId: string; question?: string; selectedLabels: string[] }[]
+): ResearchDepth {
+  const joined = answers
+    .map((a) => `${a.questionId} ${(a.selectedLabels || []).join(' ')}`)
+    .join(' ')
+    .toLowerCase();
+
+  if (
+    joined.includes('サクッと') ||
+    joined.includes('短め') ||
+    joined.includes('手早く') ||
+    joined.includes('要点だけ') ||
+    joined.includes('quick')
+  ) {
+    return 'quick';
+  }
+  if (
+    joined.includes('じっくり') ||
+    joined.includes('多角') ||
+    joined.includes('長め') ||
+    joined.includes('高精度') ||
+    joined.includes('徹底') ||
+    joined.includes('たくさん') ||
+    joined.includes('thorough')
+  ) {
+    return 'thorough';
+  }
+  return 'standard';
 }
 
 /**
@@ -170,7 +211,7 @@ export function buildCanvasMarkdown(items: CanvasItem[], unifiedSynthesis?: stri
     lines.push('');
   }
 
-  lines.push('## 保存された調査結果・知見');
+  lines.push('## 保存された調査結果・知見・画像');
   lines.push('');
 
   items.forEach((item, idx) => {
@@ -180,7 +221,14 @@ export function buildCanvasMarkdown(items: CanvasItem[], unifiedSynthesis?: stri
       lines.push(`- URL: ${item.url}`);
     }
     lines.push('');
-    if (item.savedReport) {
+    if (item.itemType === 'image' && item.imageUrl) {
+      lines.push(`![${item.title}](${item.imageUrl})`);
+      lines.push('');
+      if (item.snippet) {
+        lines.push(item.snippet);
+        lines.push('');
+      }
+    } else if (item.savedReport) {
       lines.push(stripCitationsFromReportText(item.savedReport.executiveSummary));
       lines.push('');
       for (const sec of item.savedReport.sections) {

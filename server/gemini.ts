@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import { extractDomain, isGoogleSearchOrRedirectUrl, isSafeExternalUrl } from '../src/utils/linkUtils.ts';
 import type {
   MapPlaceLink,
+  PictureItem,
   RecentSearchEntry,
   SupportedLanguageCode,
 } from '../src/types/search.ts';
@@ -783,7 +784,8 @@ export async function classifyResearchWithDecisionApi(params: {
  */
 export async function scoreSourcesWithDecisionApi(
   query: string,
-  candidates: DirectWebSource[]
+  candidates: DirectWebSource[],
+  maxItems: number = 12
 ): Promise<Map<string, { authorityScore: number; isOfficialOrPaper: boolean }>> {
   if (!hasGeminiKey()) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
@@ -791,7 +793,7 @@ export async function scoreSourcesWithDecisionApi(
   const scores = new Map<string, { authorityScore: number; isOfficialOrPaper: boolean }>();
   if (candidates.length === 0) return scores;
 
-  const slice = candidates.slice(0, 10);
+  const slice = candidates.slice(0, Math.min(Math.max(1, maxItems), 16));
   const rubricCriteria = [
     'Unrelated or low-credibility spam/promo page.',
     'General informal personal blog or forum post.',
@@ -1042,3 +1044,313 @@ export async function getHourlyRecentSearches(): Promise<{
     nextRefreshAt: new Date(recentSearchesStore.lastRefreshedAt + ONE_HOUR_MS).toISOString(),
   };
 }
+
+/**
+ * Fetches verified public web images for a query from Wikimedia Commons & Wikipedia PageImages APIs.
+ * Used by AXOVARA [PICTURES] and report figure collection in AXOVARA [RESEARCH].
+ */
+export async function fetchWebImagesForQuery(
+  query: string,
+  lang: SupportedLanguageCode = 'ja',
+  limit: number = 12
+): Promise<PictureItem[]> {
+  const clean = String(query || '').trim();
+  if (!clean) return [];
+
+  const maxCount = Math.max(1, Math.min(24, limit));
+  const wikiLang = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'].includes(lang) ? lang : 'ja';
+  const results: PictureItem[] = [];
+  const seenUrls = new Set<string>();
+
+  const addImage = (item: PictureItem) => {
+    if (results.length >= maxCount) return;
+    const normImg = item.imageUrl.trim();
+    const normThumb = (item.thumbnailUrl || item.imageUrl).trim();
+    if (!isSafeExternalUrl(normImg) || !isSafeExternalUrl(normThumb)) return;
+    const key = normImg.toLowerCase();
+    if (seenUrls.has(key)) return;
+    seenUrls.add(key);
+    results.push({
+      ...item,
+      imageUrl: normImg,
+      thumbnailUrl: normThumb,
+    });
+  };
+
+  const fetchCommonsBatch = async (searchTerm: string) => {
+    try {
+      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=${Math.min(18, maxCount + 6)}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&origin=*`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(3200),
+        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+      for (const page of pages) {
+        if (results.length >= maxCount) break;
+        const ii = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
+        if (!ii?.url) continue;
+        const mime = String(ii.mime || '').toLowerCase();
+        if (!mime.startsWith('image/') || mime.includes('svg') || mime.includes('tiff')) {
+          continue;
+        }
+        const imageUrl = String(ii.url);
+        const thumbnailUrl = String(ii.thumburl || ii.url);
+        const rawTitle = String(page.title || 'Wikimedia Image')
+          .replace(/^File:/i, '')
+          .replace(/\.[a-z0-9]{2,5}$/i, '')
+          .replace(/_/g, ' ')
+          .trim();
+        const descUrl = String(
+          ii.descriptionurl ||
+            `https://commons.wikimedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
+        );
+        const licenseRaw = String(ii.extmetadata?.LicenseShortName?.value || '');
+        const license = licenseRaw.replace(/<[^>]+>/g, '').trim() || undefined;
+        addImage({
+          id: `pic-commons-${page.pageid || results.length}-${Date.now()}`,
+          title: rawTitle || clean,
+          imageUrl,
+          thumbnailUrl,
+          sourceTitle: 'Wikimedia Commons',
+          sourceUrl: isSafeExternalUrl(descUrl) ? descUrl : 'https://commons.wikimedia.org/',
+          domain: 'commons.wikimedia.org',
+          width: typeof ii.width === 'number' ? ii.width : undefined,
+          height: typeof ii.height === 'number' ? ii.height : undefined,
+          license,
+        });
+      }
+    } catch {
+      // ignore timeout/network failure
+    }
+  };
+
+  const fetchWikipediaPageImages = async (searchTerm: string, wl: string) => {
+    try {
+      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=8&prop=pageimages|info&piprop=thumbnail|original&pithumbsize=640&inprop=url&format=json&origin=*`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(2800),
+        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+      for (const page of pages) {
+        if (results.length >= maxCount) break;
+        const orig = page?.original?.source;
+        const thumb = page?.thumbnail?.source;
+        const chosenFull = String(orig || thumb || '');
+        const chosenThumb = String(thumb || orig || '');
+        if (!chosenFull || chosenFull.toLowerCase().endsWith('.svg')) continue;
+        const pageUrl = String(
+          page.fullurl ||
+            `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
+        );
+        addImage({
+          id: `pic-wiki-${wl}-${page.pageid || results.length}-${Date.now()}`,
+          title: String(page.title || clean),
+          imageUrl: chosenFull,
+          thumbnailUrl: chosenThumb,
+          sourceTitle: `Wikipedia (${wl.toUpperCase()})`,
+          sourceUrl: isSafeExternalUrl(pageUrl) ? pageUrl : `https://${wl}.wikipedia.org/`,
+          domain: `${wl}.wikipedia.org`,
+          width: typeof page?.original?.width === 'number' ? page.original.width : page?.thumbnail?.width,
+          height: typeof page?.original?.height === 'number' ? page.original.height : page?.thumbnail?.height,
+        });
+      }
+    } catch {
+      // ignore timeout/network failure
+    }
+  };
+
+  const tasks: Promise<void>[] = [
+    fetchWikipediaPageImages(clean, wikiLang),
+    fetchCommonsBatch(clean),
+  ];
+  if (wikiLang !== 'en') {
+    tasks.push(fetchWikipediaPageImages(clean, 'en'));
+  }
+
+  await Promise.all(tasks);
+
+  if (results.length < Math.min(4, maxCount)) {
+    const compact = extractCompactKeywords(clean);
+    if (compact && compact.toLowerCase() !== clean.toLowerCase()) {
+      await Promise.all([
+        fetchCommonsBatch(compact),
+        fetchWikipediaPageImages(compact, 'en'),
+      ]);
+    }
+  }
+
+  return results.slice(0, maxCount);
+}
+
+export interface DictionaryGroundingSource {
+  title: string;
+  url: string;
+  domain: string;
+  excerpt: string;
+  phoneticHint?: string;
+  examplesHint?: string[];
+}
+
+/**
+ * Fetches dictionary, pronunciation, usage example, and encyclopedia grounding
+ * from open reference APIs (Free Dictionary API, Jisho, Wiktionary, Wikipedia).
+ */
+export async function fetchDictionaryAndEncyclopediaGrounding(
+  query: string,
+  lang: SupportedLanguageCode = 'ja'
+): Promise<DictionaryGroundingSource[]> {
+  const clean = String(query || '').trim();
+  if (!clean) return [];
+
+  const wikiLang = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'].includes(lang) ? lang : 'ja';
+  const sources: DictionaryGroundingSource[] = [];
+  const seenUrls = new Set<string>();
+
+  const addSource = (item: DictionaryGroundingSource) => {
+    if (!item.url || !isSafeExternalUrl(item.url) || isGoogleSearchOrRedirectUrl(item.url)) return;
+    const key = item.url.toLowerCase();
+    if (seenUrls.has(key)) return;
+    seenUrls.add(key);
+    sources.push(item);
+  };
+
+  const isAsciiWord = /^[a-zA-Z0-9\s\-']+$/.test(clean);
+  const firstAsciiToken = clean.split(/\s+/)[0] || clean;
+
+  const tasks: Promise<void>[] = [
+    // 1. Free Dictionary API (English IPA phonetics, definitions, examples)
+    (async () => {
+      if (!isAsciiWord) return;
+      try {
+        const res = await fetch(
+          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(firstAsciiToken)}`,
+          { signal: AbortSignal.timeout(2400) }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const entry = Array.isArray(data) ? data[0] : null;
+        if (!entry) return;
+        const phoneticHint =
+          String(entry.phonetic || '').trim() ||
+          String(
+            (Array.isArray(entry.phonetics) ? entry.phonetics : []).find((p: any) => p?.text)?.text || ''
+          ).trim() ||
+          undefined;
+        const defs: string[] = [];
+        const examplesHint: string[] = [];
+        for (const m of Array.isArray(entry.meanings) ? entry.meanings : []) {
+          for (const d of Array.isArray(m.definitions) ? m.definitions.slice(0, 2) : []) {
+            if (d.definition) defs.push(`(${m.partOfSpeech || 'term'}) ${d.definition}`);
+            if (d.example && examplesHint.length < 3) examplesHint.push(String(d.example));
+          }
+        }
+        const sourceUrl =
+          Array.isArray(entry.sourceUrls) && entry.sourceUrls[0] && isSafeExternalUrl(entry.sourceUrls[0])
+            ? String(entry.sourceUrls[0])
+            : `https://en.wiktionary.org/wiki/${encodeURIComponent(firstAsciiToken.toLowerCase())}`;
+        addSource({
+          title: `${entry.word || clean} - Free Dictionary / Wiktionary`,
+          url: sourceUrl,
+          domain: extractDomain(sourceUrl),
+          excerpt: defs.slice(0, 3).join(' / ') || `${clean} dictionary definition`,
+          phoneticHint,
+          examplesHint,
+        });
+      } catch {
+        // ignore network/lookup errors
+      }
+    })(),
+
+    // 2. Jisho Dictionary API (Japanese <-> English readings and meanings)
+    (async () => {
+      try {
+        const res = await fetch(
+          `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(clean)}`,
+          { signal: AbortSignal.timeout(2500) }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const hit = Array.isArray(data?.data) ? data.data[0] : null;
+        if (!hit) return;
+        const jp = Array.isArray(hit.japanese) ? hit.japanese[0] : null;
+        const reading = String(jp?.reading || jp?.word || '').trim();
+        const senses = (Array.isArray(hit.senses) ? hit.senses : [])
+          .slice(0, 3)
+          .map((s: any) => (Array.isArray(s.english_definitions) ? s.english_definitions.join(', ') : ''))
+          .filter(Boolean)
+          .join(' / ');
+        const slug = String(hit.slug || clean);
+        addSource({
+          title: `${jp?.word || reading || clean} - Jisho.org`,
+          url: `https://jisho.org/word/${encodeURIComponent(slug)}`,
+          domain: 'jisho.org',
+          excerpt: senses || `${clean} の辞書エントリ`,
+          phoneticHint: reading ? `/${reading}/` : undefined,
+        });
+      } catch {
+        // ignore
+      }
+    })(),
+
+    // 3. Wiktionary search (selected language + English)
+    (async () => {
+      for (const wl of Array.from(new Set([wikiLang, 'en']))) {
+        try {
+          const res = await fetch(
+            `https://${wl}.wiktionary.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(clean)}&srlimit=2&format=json&utf8=1`,
+            { signal: AbortSignal.timeout(2400) }
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          for (const row of data?.query?.search || []) {
+            const title = String(row.title || clean);
+            const snippet = String(row.snippet || '').replace(/<[^>]+>/g, '').trim();
+            addSource({
+              title: `${title} - Wiktionary (${wl.toUpperCase()})`,
+              url: `https://${wl}.wiktionary.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+              domain: `${wl}.wiktionary.org`,
+              excerpt: snippet || `${title} の語義・用例`,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    })(),
+
+    // 4. Wikipedia encyclopedia grounding (selected language + English fallback)
+    (async () => {
+      for (const wl of Array.from(new Set([wikiLang, 'en']))) {
+        try {
+          const res = await fetch(
+            `https://${wl}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(clean)}&srlimit=2&format=json&utf8=1`,
+            { signal: AbortSignal.timeout(2400) }
+          );
+          if (!res.ok) continue;
+          const data = await res.json();
+          for (const row of data?.query?.search || []) {
+            const title = String(row.title || clean);
+            const snippet = String(row.snippet || '').replace(/<[^>]+>/g, '').trim();
+            addSource({
+              title: `${title} - Wikipedia (${wl.toUpperCase()})`,
+              url: `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+              domain: `${wl}.wikipedia.org`,
+              excerpt: snippet || `${title} の百科事典的解説`,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    })(),
+  ];
+
+  await Promise.all(tasks);
+  return sources.slice(0, 8);
+}
+
