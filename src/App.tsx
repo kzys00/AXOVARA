@@ -411,6 +411,39 @@ export default function App() {
     });
   };
 
+  const handleLoadMorePictures = async (tabId: string) => {
+    if (!picturesResult?.query) return;
+    const targetTab = picturesResult.tabs.find((t) => t.id === tabId);
+    if (!targetTab) return;
+    const nextPage = (targetTab.page || 1) + 1;
+    const excludeUrls = targetTab.images.map((im) => im.imageUrl);
+    const fetched = await fetchPictureTab(
+      picturesResult.query,
+      targetTab.addedKeyword,
+      targetLanguage,
+      { page: nextPage, excludeUrls }
+    );
+    setPicturesResult((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        tabs: prev.tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const existing = new Set(t.images.map((im) => im.imageUrl.toLowerCase()));
+          const additions = (fetched.images || []).filter(
+            (im) => !existing.has(im.imageUrl.toLowerCase())
+          );
+          return {
+            ...t,
+            images: [...t.images, ...additions],
+            page: nextPage,
+            hasMore: additions.length > 0 && Boolean(fetched.hasMore),
+          };
+        }),
+      };
+    });
+  };
+
   // [WORDS] Run lookup
   const runWordsLookup = useCallback(
     async (rawQuery: string, langOverride?: SupportedLanguageCode) => {
@@ -456,6 +489,30 @@ export default function App() {
     },
     [targetLanguage]
   );
+
+  const handleLoadMoreSites = async () => {
+    if (!sitesResult?.query) return;
+    const nextPage = (sitesResult.page || 1) + 1;
+    const excludeUrls = sitesResult.items.map((it) => it.url);
+    const more = await searchSites(sitesResult.query, targetLanguage, undefined, {
+      page: nextPage,
+      excludeUrls,
+    });
+    setSitesResult((prev) => {
+      if (!prev) return prev;
+      const existing = new Set(prev.items.map((it) => it.url.toLowerCase().replace(/\/$/, '')));
+      const additions = (more.items || []).filter(
+        (it) => !existing.has(it.url.toLowerCase().replace(/\/$/, ''))
+      );
+      return {
+        ...prev,
+        items: [...prev.items, ...additions],
+        page: nextPage,
+        hasMore: additions.length > 0 && Boolean(more.hasMore),
+        totalNote: String(prev.items.length + additions.length),
+      };
+    });
+  };
 
   // Auto-run when opened via new tab (?mode=pictures&q=..., ?mode=words&q=..., etc.)
   useEffect(() => {
@@ -909,6 +966,7 @@ export default function App() {
                     onQueryChange={setInputValue}
                     onSearch={(q) => runPicturesSearch(q)}
                     onAddCustomTab={handleAddCustomPictureTab}
+                    onLoadMorePictures={handleLoadMorePictures}
                     result={picturesResult}
                     isLoading={picturesLoading}
                     error={picturesError}
@@ -939,6 +997,7 @@ export default function App() {
                     query={inputValue}
                     onQueryChange={setInputValue}
                     onSearch={(q) => runSitesSearch(q)}
+                    onLoadMoreSites={handleLoadMoreSites}
                     result={sitesResult}
                     isLoading={sitesLoading}
                     error={sitesError}

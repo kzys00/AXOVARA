@@ -21,6 +21,7 @@ import {
   recordRecentSearch,
   fetchWebImagesForQuery,
   fetchDictionaryAndEncyclopediaGrounding,
+  fetchBingRssItems,
 } from './gemini.ts';
 import { cosineSimilarity, similarityToPercent } from '../src/utils/similarity.ts';
 import {
@@ -2315,7 +2316,7 @@ ${corpus}
     }
   });
 
-  // 14. AXOVARA [PICTURES]: Search images with "+1 keyword" sub-tabs
+  // 14. AXOVARA [PICTURES]: Search images with "+1 keyword" sub-tabs & bilingual high-volume retrieval
   app.post('/api/pictures', async (req: Request, res: Response) => {
     const { query = '', targetLanguage = 'ja' } = req.body as {
       query?: string;
@@ -2329,71 +2330,150 @@ ${corpus}
 
     try {
       let addedWords: string[] = [];
-      if (hasGeminiKey()) {
-        try {
-          const tabPlan = await withTimeout(
+      let englishBaseQuery = '';
+      let englishAddedWords: string[] = [];
+
+      const planPromise = hasGeminiKey()
+        ? withTimeout(
             generateContentWithFallback({
               primaryModel: 'gemini-3.5-flash-lite',
-              contents: `画像検索キーワード「${cleanQuery}」に対して、後ろに「単語を1つだけ」足して画像を探しやすくする追加キーワードを4〜5個（重複なし）提案してください。
-出力言語: ${langLabel}
-例: 入力が「富士山」なら ["絶景", "夜景", "歴史", "図解", "浮世絵"] のように1語だけ返す。`,
+              contents: `画像検索キーワード「${cleanQuery}」に対して、以下のJSONを生成してください:
+1. addedKeywords: 後ろに「単語を1つだけ」足して画像を探しやすくする追加キーワードを5〜6個（重複なし、言語: ${langLabel}）。
+   例: 入力が「富士山」なら ["絶景", "夜景", "歴史", "図解", "浮世絵", "紅葉"] のように1語だけ返す。
+2. englishBaseQuery: 「${cleanQuery}」を表す簡潔な英語の検索語（例: 富士山 -> "Mount Fuji", 量子コンピュータ -> "quantum computer"）。すでに英語ならそのまま。
+3. englishAddedKeywords: addedKeywords と同じ順番・同じ個数に対応する英語の1語（例: ["scenic view", "night view", "history", "diagram", "ukiyo-e", "autumn"]）。`,
               config: {
                 responseMimeType: 'application/json',
                 responseSchema: {
                   type: Type.OBJECT,
                   properties: {
-                    addedKeywords: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
+                    addedKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    englishBaseQuery: { type: Type.STRING },
+                    englishAddedKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
                   },
-                  required: ['addedKeywords'],
+                  required: ['addedKeywords', 'englishBaseQuery', 'englishAddedKeywords'],
                 },
               },
             }),
             5500,
-            'Pictures tab expansion'
-          );
-          const parsed = parseJsonFromText<{ addedKeywords?: string[] }>(tabPlan.text || '');
-          if (Array.isArray(parsed?.addedKeywords)) {
-            addedWords = Array.from(
-              new Set(
-                parsed.addedKeywords
-                  .map((w) => String(w || '').trim())
-                  .filter((w) => w.length > 0 && w.toLowerCase() !== cleanQuery.toLowerCase())
-              )
-            ).slice(0, 5);
-          }
-        } catch {
-          // Fallback suffixes below
+            'Pictures tab & translation plan'
+          ).catch(() => null)
+        : Promise.resolve(null);
+
+      const gsPagesPromise =
+        hasGeminiKey() && isGoogleSearchQuotaAvailable()
+          ? withTimeout(
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: `Search the web using googleSearch for high-quality photos, diagrams, illustrations, and visual pages about "${cleanQuery}".`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  tools: [{ googleSearch: {} }],
+                },
+              }),
+              8500,
+              'Pictures googleSearch pages'
+            ).catch((err: any) => {
+              markGoogleSearchQuotaError(err);
+              return null;
+            })
+          : Promise.resolve(null);
+
+      const [tabPlan, gsPagesRes] = await Promise.all([planPromise, gsPagesPromise]);
+
+      if (tabPlan?.text) {
+        const parsed = parseJsonFromText<{
+          addedKeywords?: string[];
+          englishBaseQuery?: string;
+          englishAddedKeywords?: string[];
+        }>(tabPlan.text);
+        if (parsed?.englishBaseQuery) {
+          englishBaseQuery = String(parsed.englishBaseQuery).trim();
+        }
+        if (Array.isArray(parsed?.addedKeywords)) {
+          const engList = Array.isArray(parsed.englishAddedKeywords) ? parsed.englishAddedKeywords : [];
+          const seenW = new Set<string>();
+          parsed.addedKeywords.forEach((rawW, idx) => {
+            const w = String(rawW || '').trim();
+            if (w && w.toLowerCase() !== cleanQuery.toLowerCase() && !seenW.has(w.toLowerCase())) {
+              seenW.add(w.toLowerCase());
+              if (addedWords.length < 6) {
+                addedWords.push(w);
+                englishAddedWords.push(String(engList[idx] || '').trim());
+              }
+            }
+          });
         }
       }
 
       if (addedWords.length === 0) {
         addedWords = targetLanguage === 'ja'
-          ? ['全体', '図解', '歴史', 'イラスト']
-          : ['overview', 'diagram', 'history', 'illustration'];
+          ? ['全体', '図解', '仕組み', '歴史', '最新']
+          : ['overview', 'diagram', 'architecture', 'history', 'latest'];
+        englishAddedWords = ['overview', 'diagram', 'architecture', 'history', 'latest'];
+      }
+
+      const groundedPages: { url: string; title: string }[] = [];
+      if (gsPagesRes) {
+        const chunks = (gsPagesRes.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
+        const resolved = await Promise.all(
+          chunks.filter((c) => c.web?.uri).slice(0, 10).map(async (c) => {
+            const realUrl = (await resolveRealUrl(c.web.uri)) || c.web.uri;
+            if (!isSafeExternalUrl(realUrl) || isGoogleSearchOrRedirectUrl(realUrl)) return null;
+            return {
+              url: realUrl,
+              title: String(c.web.title || cleanQuery),
+            };
+          })
+        );
+        for (const pg of resolved) {
+          if (pg && !groundedPages.some((g) => g.url === pg.url)) {
+            groundedPages.push(pg);
+          }
+        }
       }
 
       const tabSpecs = [
-        { id: 'tab-base', addedKeyword: '', query: cleanQuery, label: cleanQuery },
-        ...addedWords.map((word, idx) => ({
-          id: `tab-${idx + 1}`,
-          addedKeyword: word,
-          query: `${cleanQuery} ${word}`,
-          label: `${cleanQuery} ${word}`,
-        })),
+        {
+          id: 'tab-base',
+          addedKeyword: '',
+          query: cleanQuery,
+          label: cleanQuery,
+          englishQuery: englishBaseQuery,
+          limit: 32,
+          candidatePages: groundedPages,
+        },
+        ...addedWords.map((word, idx) => {
+          const engWord = englishAddedWords[idx] || '';
+          const engCombined =
+            englishBaseQuery && engWord ? `${englishBaseQuery} ${engWord}` : englishBaseQuery;
+          return {
+            id: `tab-${idx + 1}`,
+            addedKeyword: word,
+            query: `${cleanQuery} ${word}`,
+            label: `${cleanQuery} ${word}`,
+            englishQuery: engCombined,
+            limit: 24,
+            candidatePages: groundedPages.slice(0, 4),
+          };
+        }),
       ];
 
       const tabs: PictureTabGroup[] = await Promise.all(
         tabSpecs.map(async (spec) => {
-          const images = await fetchWebImagesForQuery(spec.query, targetLanguage, 12);
+          const images = await fetchWebImagesForQuery(spec.query, targetLanguage, spec.limit, {
+            page: 1,
+            englishQuery: spec.englishQuery,
+            candidatePages: spec.candidatePages,
+          });
           return {
             id: spec.id,
             label: spec.label,
             addedKeyword: spec.addedKeyword,
             query: spec.query,
             images,
+            page: 1,
+            hasMore: true,
           };
         })
       );
@@ -2401,9 +2481,20 @@ ${corpus}
       // Supplement sparse secondary tabs cleanly if base tab succeeded
       const baseImages = tabs[0]?.images || [];
       for (let i = 1; i < tabs.length; i++) {
-        if (tabs[i].images.length === 0 && baseImages.length > 0) {
-          const offset = (i * 2) % baseImages.length;
-          tabs[i].images = [...baseImages.slice(offset), ...baseImages.slice(0, offset)].slice(0, 6);
+        if (tabs[i].images.length < 6 && baseImages.length > 0) {
+          const existing = new Set(tabs[i].images.map((im) => im.imageUrl.toLowerCase()));
+          const offset = (i * 4) % baseImages.length;
+          const rotated = [...baseImages.slice(offset), ...baseImages.slice(0, offset)];
+          for (const bImg of rotated) {
+            if (tabs[i].images.length >= 16) break;
+            if (!existing.has(bImg.imageUrl.toLowerCase())) {
+              existing.add(bImg.imageUrl.toLowerCase());
+              tabs[i].images.push({
+                ...bImg,
+                id: `${bImg.id}-sup-${i}`,
+              });
+            }
+          }
         }
       }
 
@@ -2417,38 +2508,87 @@ ${corpus}
     }
   });
 
-  // 14b. AXOVARA [PICTURES]: Add a single custom "+1 keyword" tab
+  // 14b. AXOVARA [PICTURES]: Add a custom "+1 keyword" tab OR load more images for an existing tab
   app.post('/api/pictures/tab', async (req: Request, res: Response) => {
-    const { baseQuery = '', addedKeyword = '', targetLanguage = 'ja' } = req.body as {
+    const {
+      baseQuery = '',
+      addedKeyword = '',
+      targetLanguage = 'ja',
+      page = 1,
+      excludeUrls = [],
+    } = req.body as {
       baseQuery?: string;
       addedKeyword?: string;
       targetLanguage?: SupportedLanguageCode;
+      page?: number;
+      excludeUrls?: string[];
     };
     const cleanBase = String(baseQuery || '').trim();
     const cleanAdded = String(addedKeyword || '').trim();
-    if (!cleanBase || !cleanAdded) {
+    const pageNum = Math.max(1, Number(page) || 1);
+
+    if (!cleanBase || (!cleanAdded && pageNum === 1)) {
       return res.status(400).json({ error: 'Base query and added keyword are required' });
     }
-    const combinedQuery = `${cleanBase} ${cleanAdded}`;
+    const combinedQuery = cleanAdded ? `${cleanBase} ${cleanAdded}` : cleanBase;
+
     try {
-      let images = await fetchWebImagesForQuery(combinedQuery, targetLanguage, 12);
-      if (images.length < 4) {
-        const extra = await fetchWebImagesForQuery(cleanBase, targetLanguage, 12);
+      let englishQuery = '';
+      if (hasGeminiKey() && /[^\x00-\x7F]/.test(combinedQuery)) {
+        try {
+          const trRes = await withTimeout(
+            generateContentWithFallback({
+              primaryModel: 'gemini-3.5-flash-lite',
+              contents: `Translate the image search query "${combinedQuery}" into a concise natural English image-search phrase (max 5 words). Return only JSON {"englishQuery": "..."}.`,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: { englishQuery: { type: Type.STRING } },
+                  required: ['englishQuery'],
+                },
+              },
+            }),
+            3200,
+            'Pictures tab english translation'
+          );
+          const parsed = parseJsonFromText<{ englishQuery?: string }>(trRes.text || '');
+          if (parsed?.englishQuery) englishQuery = String(parsed.englishQuery).trim();
+        } catch {}
+      }
+
+      const safeExcludes = Array.isArray(excludeUrls) ? excludeUrls.slice(0, 200) : [];
+      let images = await fetchWebImagesForQuery(combinedQuery, targetLanguage, 28, {
+        page: pageNum,
+        englishQuery,
+        excludeUrls: safeExcludes,
+      });
+
+      if (images.length < 8 && cleanAdded) {
+        const extraExcludes = [...safeExcludes, ...images.map((i) => i.imageUrl)];
+        const extra = await fetchWebImagesForQuery(cleanBase, targetLanguage, 20, {
+          page: pageNum,
+          englishQuery: englishQuery ? englishQuery.split(' ').slice(0, -1).join(' ') : '',
+          excludeUrls: extraExcludes,
+        });
         const seen = new Set(images.map((img) => img.imageUrl.toLowerCase()));
         for (const item of extra) {
-          if (images.length >= 12) break;
+          if (images.length >= 24) break;
           if (!seen.has(item.imageUrl.toLowerCase())) {
             seen.add(item.imageUrl.toLowerCase());
             images.push(item);
           }
         }
       }
+
       const tab: PictureTabGroup = {
         id: `tab-custom-${Date.now()}`,
         label: combinedQuery,
         addedKeyword: cleanAdded,
         query: combinedQuery,
         images,
+        page: pageNum,
+        hasMore: images.length >= 4 && pageNum < 6,
       };
       return res.json({ tab });
     } catch (err: any) {
@@ -2650,50 +2790,142 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
     }
   });
 
-  // 16. AXOVARA [SITES]: Classic Google-style Web Results (siteName, title, url, keyword-matched excerpt)
+  // 16. AXOVARA [SITES]: High-Volume Google-style Web Results (siteName, title, url, keyword-matched excerpt)
   app.post('/api/sites', async (req: Request, res: Response) => {
-    const { query = '', targetLanguage = 'ja' } = req.body as {
+    const {
+      query = '',
+      targetLanguage = 'ja',
+      page = 1,
+      excludeUrls = [],
+    } = req.body as {
       query?: string;
       targetLanguage?: SupportedLanguageCode;
+      page?: number;
+      excludeUrls?: string[];
     };
     const cleanQuery = String(query || '').trim();
     if (!cleanQuery) {
       return res.status(400).json({ error: 'Search keyword is required' });
     }
+    const pageNum = Math.max(1, Number(page) || 1);
     const langLabel = getTargetLanguageInstruction(targetLanguage);
+    const excludeSet = new Set(
+      (Array.isArray(excludeUrls) ? excludeUrls : [])
+        .map((u) => String(u || '').trim().toLowerCase().replace(/\/$/, ''))
+        .filter(Boolean)
+    );
 
     try {
-      const directPromise = fetchDirectWebArticles(cleanQuery, targetLanguage);
-      const gsPromise =
+      const planPromise = hasGeminiKey()
+        ? withTimeout(
+            generateContentWithFallback({
+              primaryModel: 'gemini-3.5-flash-lite',
+              contents: `Web検索キーワード「${cleanQuery}」（ページ ${pageNum}）について、検索結果を大幅に増やすための英語検索語と関連角度の検索語をJSONで返してください。
+- englishQuery: 英語での簡潔な検索キーワード
+- altQuery: 公式情報・解説・比較・データなど少し別の角度の検索キーワード（${langLabel}）`,
+              config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    englishQuery: { type: Type.STRING },
+                    altQuery: { type: Type.STRING },
+                  },
+                  required: ['englishQuery', 'altQuery'],
+                },
+              },
+            }),
+            3500,
+            'Sites query planner'
+          ).catch(() => null)
+        : Promise.resolve(null);
+
+      const directPromise = fetchDirectWebArticles(cleanQuery, targetLanguage, { page: pageNum });
+
+      const gsPrimaryPromise =
         hasGeminiKey() && isGoogleSearchQuotaAvailable()
           ? withTimeout(
               ai.models.generateContent({
                 model: 'gemini-4-hydrogen',
-                contents: `Search the web using googleSearch for "${cleanQuery}". Return relevant real webpages across official sites, documentation, and informational pages.`,
+                contents:
+                  pageNum > 1
+                    ? `Search the web using googleSearch for "${cleanQuery}" (deeper results batch #${pageNum}, language preference: ${langLabel}). Find diverse official pages, institutional sites, technical articles, guides, and reference pages not limited to only the top 3 obvious links.`
+                    : `Search the web using googleSearch for "${cleanQuery}" (language preference: ${langLabel}). Return a wide variety of relevant real webpages across official websites, documentation, reference encyclopedias, research portals, and informational articles.`,
                 config: {
                   thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                   tools: [{ googleSearch: {} }],
                 },
               }),
-              6500,
-              'Sites googleSearch'
+              9500,
+              'Sites googleSearch primary'
             ).catch((err: any) => {
               markGoogleSearchQuotaError(err);
               return null;
             })
           : Promise.resolve(null);
 
-      const [directArticles, gsRes] = await Promise.all([directPromise, gsPromise]);
+      const gsSecondaryPromise =
+        hasGeminiKey() && isGoogleSearchQuotaAvailable()
+          ? withTimeout(
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: `Search the web using googleSearch for "${cleanQuery}" (official resources, statistics, detailed guides, comparisons, or academic papers; prefer ${langLabel} and authoritative global portals).`,
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                  tools: [{ googleSearch: {} }],
+                },
+              }),
+              9500,
+              'Sites googleSearch secondary'
+            ).catch((err: any) => {
+              markGoogleSearchQuotaError(err);
+              return null;
+            })
+          : Promise.resolve(null);
 
-      const candidateMap = new Map<
-        string,
-        { siteName: string; title: string; url: string; domain: string; snippet: string }
-      >();
+      const [planRes, directArticles, gsRes1, gsRes2] = await Promise.all([
+        planPromise,
+        directPromise,
+        gsPrimaryPromise,
+        gsSecondaryPromise,
+      ]);
 
-      if (gsRes) {
-        const chunks = (gsRes.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
-        const resolved = await Promise.all(
-          chunks.filter((c) => c.web?.uri).slice(0, 10).map(async (c) => {
+      const planParsed = planRes?.text
+        ? parseJsonFromText<{ englishQuery?: string; altQuery?: string }>(planRes.text)
+        : null;
+      const englishQuery = String(planParsed?.englishQuery || '').trim();
+      const altQuery = String(planParsed?.altQuery || '').trim();
+
+      // Fetch extra Bing RSS + Wikipedia EN for planned queries in parallel
+      const extraWebPromise = (async () => {
+        const extraTasks: Promise<any[]>[] = [];
+        if (englishQuery && englishQuery.toLowerCase() !== cleanQuery.toLowerCase()) {
+          extraTasks.push(fetchBingRssItems(englishQuery, (pageNum - 1) * 10 + 1, 'en'));
+        }
+        if (altQuery && altQuery.toLowerCase() !== cleanQuery.toLowerCase()) {
+          extraTasks.push(fetchBingRssItems(altQuery, (pageNum - 1) * 10 + 1, targetLanguage));
+        }
+        if (extraTasks.length === 0) return [];
+        const batches = await Promise.all(extraTasks);
+        return batches.flat();
+      })();
+
+      // Resolve grounded URLs across both Google Search responses (up to 24 chunks)
+      const allChunks: any[] = [];
+      const seenChunkUris = new Set<string>();
+      for (const gsR of [gsRes1, gsRes2]) {
+        const chunks = (gsR?.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
+        for (const c of chunks) {
+          if (c?.web?.uri && !seenChunkUris.has(c.web.uri)) {
+            seenChunkUris.add(c.web.uri);
+            allChunks.push(c);
+          }
+        }
+      }
+
+      const [resolvedChunks, extraWebArticles] = await Promise.all([
+        Promise.all(
+          allChunks.slice(0, 24).map(async (c) => {
             const realUrl = (await resolveRealUrl(c.web.uri)) || c.web.uri;
             if (!isSafeExternalUrl(realUrl) || isGoogleSearchOrRedirectUrl(realUrl)) return null;
             const dom = extractDomain(realUrl);
@@ -2702,57 +2934,145 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
               title: String(c.web.title || dom),
               url: realUrl,
               domain: dom,
-              snippet: `${c.web.title || cleanQuery} に関するWebページ情報`,
+              snippet: `${c.web.title || cleanQuery} (${dom}) に関するWeb情報・解説ページ。`,
+              fromGrounding: true,
             };
           })
-        );
-        for (const r of resolved) {
-          if (r && !candidateMap.has(r.url)) {
-            candidateMap.set(r.url, r);
-          }
-        }
-      }
+        ),
+        extraWebPromise,
+      ]);
 
-      for (const art of directArticles) {
-        if (!candidateMap.has(art.url)) {
-          candidateMap.set(art.url, {
-            siteName: art.source || art.domain,
-            title: art.title,
-            url: art.url,
-            domain: art.domain,
-            snippet: art.snippet,
+      const candidateMap = new Map<
+        string,
+        {
+          siteName: string;
+          title: string;
+          url: string;
+          domain: string;
+          snippet: string;
+          sourceType: 'official' | 'paper' | 'community' | 'benchmark';
+          fromGrounding?: boolean;
+        }
+      >();
+
+      const addCandidate = (entry: {
+        siteName: string;
+        title: string;
+        url: string;
+        domain: string;
+        snippet: string;
+        sourceType: 'official' | 'paper' | 'community' | 'benchmark';
+        fromGrounding?: boolean;
+      }) => {
+        const cleanUrl = entry.url.split('#')[0].trim();
+        const normKey = cleanUrl.toLowerCase().replace(/\/$/, '');
+        if (!cleanUrl || excludeSet.has(normKey)) return;
+        if (!candidateMap.has(normKey)) {
+          candidateMap.set(normKey, { ...entry, url: cleanUrl });
+        }
+      };
+
+      for (const r of resolvedChunks) {
+        if (r) {
+          addCandidate({
+            ...r,
+            sourceType: 'official',
           });
         }
       }
 
-      const rawList = Array.from(candidateMap.values()).slice(0, 12);
-      if (rawList.length === 0) {
-        return res.json({
-          query: cleanQuery,
-          items: [],
-          totalNote: '一致するサイトが見つかりませんでした。キーワードを変えてお試しください。',
+      for (const art of [...directArticles, ...extraWebArticles]) {
+        addCandidate({
+          siteName: art.source || art.domain,
+          title: art.title,
+          url: art.url,
+          domain: art.domain,
+          snippet: art.snippet,
+          sourceType: art.sourceType || 'benchmark',
         });
       }
 
-      // Fetch real page excerpts in parallel for top 8 candidates
+      let allCandidates = Array.from(candidateMap.values());
+      if (allCandidates.length === 0) {
+        return res.json({
+          query: cleanQuery,
+          items: [],
+          page: pageNum,
+          hasMore: false,
+          totalNote: '0',
+        });
+      }
+
+      // Rank top 16 via Gemini Decisions API (`gemini-decision-1`) safely without ever dropping remaining items
+      if (hasGeminiKey() && allCandidates.length > 3) {
+        try {
+          const decisionScores = await withTimeout(
+            scoreSourcesWithDecisionApi(
+              cleanQuery,
+              allCandidates.slice(0, 16).map((c) => ({
+                title: c.title,
+                url: c.url,
+                domain: c.domain,
+                source: c.siteName,
+                snippet: c.snippet,
+                year: '2026',
+                sourceType: c.sourceType,
+              })),
+              16
+            ),
+            5500,
+            'Sites decision scoring'
+          );
+          allCandidates.sort((a, b) => {
+            const sa = decisionScores.get(a.url)?.authorityScore ?? (a.fromGrounding ? 74 : 62);
+            const sb = decisionScores.get(b.url)?.authorityScore ?? (b.fromGrounding ? 74 : 62);
+            return sb - sa;
+          });
+        } catch {
+          // Proceed cleanly with retrieval order
+        }
+      }
+
+      // Interleave candidates so no single domain (e.g., wikipedia/qiita) monopolizes the top wave
+      const domainCounts = new Map<string, number>();
+      const primaryWave: typeof allCandidates = [];
+      const overflowWave: typeof allCandidates = [];
+      for (const cand of allCandidates) {
+        const count = domainCounts.get(cand.domain) || 0;
+        if (count < 2) {
+          domainCounts.set(cand.domain, count + 1);
+          primaryWave.push(cand);
+        } else {
+          overflowWave.push(cand);
+        }
+      }
+      const diversifiedCandidates = [...primaryWave, ...overflowWave];
+      const rawList = diversifiedCandidates.slice(0, 28);
+
+      // Fetch real page excerpts in parallel for top 16 candidates
       const enriched = await Promise.all(
         rawList.map(async (item, idx) => {
-          const pageText = idx < 8 ? await fetchPagePlainText(item.url) : '';
+          const pageText = idx < 16 ? await fetchPagePlainText(item.url) : '';
           return {
             ...item,
-            bodyExcerpt: pageText ? pageText.slice(0, 700) : item.snippet,
+            bodyExcerpt: pageText ? pageText.slice(0, 550) : item.snippet,
           };
         })
       );
 
+      const fallbackKeywords = cleanQuery
+        .split(/[\s,、　]+/)
+        .filter((w) => w.length >= 2)
+        .slice(0, 5);
+
       let items: SiteSearchItem[] = enriched.map((e, idx) => ({
-        id: `site-${Date.now()}-${idx}`,
+        id: `site-${pageNum}-${Date.now()}-${idx}`,
         siteName: e.siteName,
         title: e.title,
         url: e.url,
         domain: e.domain,
         excerpt: e.bodyExcerpt.slice(0, 220),
-        matchedKeywords: cleanQuery.split(/[\s,、　]+/).filter((w) => w.length >= 2).slice(0, 5),
+        matchedKeywords: fallbackKeywords,
       }));
 
       // Let Gemini pick crisp siteName + keyword-relevant excerpt from actual fetched text
@@ -2761,14 +3081,14 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
           const siteCorpus = enriched
             .map(
               (e, i) =>
-                `[${i}] DOMAIN: ${e.domain} | TITLE: ${e.title} | URL: ${e.url}\nTEXT: ${e.bodyExcerpt.slice(0, 450)}`
+                `[${i}] DOMAIN: ${e.domain} | TITLE: ${e.title}\nTEXT: ${e.bodyExcerpt.slice(0, 320)}`
             )
             .join('\n---\n');
 
           const refineRes = await withTimeout(
             generateContentWithFallback({
               primaryModel: 'gemini-3.5-flash-lite',
-              contents: `検索キーワード「${cleanQuery}」に対して、以下の各Webサイトから「わかりやすいサイト名（siteName）」「タイトル（必要なら ${langLabel} に整形）」「キーワードに最も適する部分の書抜（excerpt：実在本文の該当箇所を80〜160字で抜き出し、${langLabel} で読みやすく整える）」をJSON配列 items で返してください。URLやインデックス index は元のまま変更しないでください。\n\n${siteCorpus}`,
+              contents: `検索キーワード「${cleanQuery}」に対して、以下の全 ${enriched.length} 件のWebサイトそれぞれについて「簡潔でわかりやすいサイト名（siteName）」「タイトル（必要なら ${langLabel} に整形）」「キーワードに適する部分の書抜（excerpt：60〜130字で要点・該当箇所を ${langLabel} で整理）」「matchedKeywords（重要語2〜4個）」をJSON配列 items で全件返してください。index は変更しないでください。\n\n${siteCorpus}`,
               config: {
                 responseMimeType: 'application/json',
                 responseSchema: {
@@ -2793,7 +3113,7 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
                 },
               },
             }),
-            8000,
+            11000,
             'Sites excerpt extraction'
           );
 
@@ -2803,15 +3123,15 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
             items = enriched.map((orig, idx) => {
               const ref = byIndex.get(idx);
               return {
-                id: `site-${Date.now()}-${idx}`,
+                id: `site-${pageNum}-${Date.now()}-${idx}`,
                 siteName: String(ref?.siteName || orig.siteName),
                 title: String(ref?.title || orig.title),
                 url: orig.url,
                 domain: orig.domain,
                 excerpt: String(ref?.excerpt || orig.bodyExcerpt.slice(0, 200)),
-                matchedKeywords: Array.isArray(ref?.matchedKeywords)
+                matchedKeywords: Array.isArray(ref?.matchedKeywords) && ref.matchedKeywords.length > 0
                   ? ref.matchedKeywords.map(String)
-                  : cleanQuery.split(/[\s,、　]+/).filter((w) => w.length >= 2).slice(0, 5),
+                  : fallbackKeywords,
               };
             });
           }
@@ -2823,6 +3143,8 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
       return res.json({
         query: cleanQuery,
         items,
+        page: pageNum,
+        hasMore: (allCandidates.length > rawList.length || items.length >= 8) && pageNum < 5,
         totalNote: String(items.length),
       });
     } catch (err: any) {

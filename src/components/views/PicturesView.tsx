@@ -25,6 +25,7 @@ interface PicturesViewProps {
   onQueryChange: (q: string) => void;
   onSearch: (q: string) => void;
   onAddCustomTab: (addedKeyword: string) => Promise<void>;
+  onLoadMorePictures?: (tabId: string) => Promise<void>;
   result: PicturesSearchResult | null;
   isLoading: boolean;
   error: string | null;
@@ -39,6 +40,7 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
   onQueryChange,
   onSearch,
   onAddCustomTab,
+  onLoadMorePictures,
   result,
   isLoading,
   error,
@@ -53,6 +55,7 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
   const [activeTabId, setActiveTabId] = useState<string>('tab-base');
   const [customSuffix, setCustomSuffix] = useState('');
   const [isAddingTab, setIsAddingTab] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
   const [lightboxPic, setLightboxPic] = useState<PictureItem | null>(null);
 
@@ -247,82 +250,110 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
                   {ui.picturesEmpty}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
-                  {activeTab.images.map((pic) => {
-                    const imgSrc = pic.thumbnailUrl || pic.imageUrl;
-                    const broken = failedUrls[pic.id];
-                    const saved = isSavedInCanvas(pic.id, imgSrc);
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+                    {activeTab.images.map((pic) => {
+                      const imgSrc = pic.thumbnailUrl || pic.imageUrl;
+                      const broken = failedUrls[pic.id];
+                      const saved = isSavedInCanvas(pic.id, imgSrc);
 
-                    return (
-                      <article
-                        key={pic.id}
-                        draggable
-                        onDragStart={(e) => handleDragStart(e, pic)}
-                        className={`group rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:border-rose-400 dark:hover:border-rose-500 overflow-hidden flex flex-col justify-between transition-all shadow-sm`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setLightboxPic(pic)}
-                          className={`relative w-full aspect-[4/3] ${modeCfg.cardMutedSurface} overflow-hidden cursor-zoom-in block`}
+                      return (
+                        <article
+                          key={pic.id}
+                          draggable
+                          onDragStart={(e) => handleDragStart(e, pic)}
+                          className={`group rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:border-rose-400 dark:hover:border-rose-500 overflow-hidden flex flex-col justify-between transition-all shadow-sm`}
                         >
-                          {broken ? (
-                            <div className="w-full h-full flex flex-col items-center justify-center p-3 text-slate-400 dark:text-slate-600 gap-1">
-                              <ImageIcon className="w-7 h-7" />
-                              <span className="text-[11px] line-clamp-2">{pic.title}</span>
-                            </div>
-                          ) : (
-                            <img
-                              src={imgSrc}
-                              alt={pic.title}
-                              referrerPolicy="no-referrer"
-                              loading="lazy"
-                              onError={() =>
-                                setFailedUrls((prev) => ({ ...prev, [pic.id]: true }))
-                              }
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                            />
-                          )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => setLightboxPic(pic)}
+                            className={`relative w-full aspect-[4/3] ${modeCfg.cardMutedSurface} overflow-hidden cursor-zoom-in block`}
+                          >
+                            {broken ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center p-3 text-slate-400 dark:text-slate-600 gap-1">
+                                <ImageIcon className="w-7 h-7" />
+                                <span className="text-[11px] line-clamp-2">{pic.title}</span>
+                              </div>
+                            ) : (
+                              <img
+                                src={imgSrc}
+                                alt={pic.title}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                onError={() =>
+                                  setFailedUrls((prev) => ({ ...prev, [pic.id]: true }))
+                                }
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                              />
+                            )}
+                          </button>
 
-                        <div className="p-2.5 space-y-2">
-                          <div className="space-y-0.5">
-                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                              {pic.domain}
+                          <div className="p-2.5 space-y-2">
+                            <div className="space-y-0.5">
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                {pic.domain}
+                              </div>
+                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                                {pic.title}
+                              </div>
                             </div>
-                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
-                              {pic.title}
+
+                            <div className="flex items-center justify-between gap-1.5">
+                              <a
+                                href={pic.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-rose-600 dark:hover:text-rose-300 truncate"
+                              >
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{ui.canvasSavedSource}</span>
+                              </a>
+
+                              <button
+                                type="button"
+                                onClick={() => onSavePictureToCanvas(pic, activeTab.label)}
+                                disabled={saved}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                  saved
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
+                                    : `${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white`
+                                }`}
+                              >
+                                {saved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                <span>{saved ? ui.addedToCanvas : ui.addToCanvas}</span>
+                              </button>
                             </div>
                           </div>
+                        </article>
+                      );
+                    })}
+                  </div>
 
-                          <div className="flex items-center justify-between gap-1.5">
-                            <a
-                              href={pic.sourceUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-rose-600 dark:hover:text-rose-300 truncate"
-                            >
-                              <ExternalLink className="w-3 h-3 shrink-0" />
-                              <span className="truncate">{ui.canvasSavedSource}</span>
-                            </a>
-
-                            <button
-                              type="button"
-                              onClick={() => onSavePictureToCanvas(pic, activeTab.label)}
-                              disabled={saved}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                                saved
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
-                                  : `${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white`
-                              }`}
-                            >
-                              {saved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                              <span>{saved ? ui.addedToCanvas : ui.addToCanvas}</span>
-                            </button>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
+                  {onLoadMorePictures && activeTab.hasMore !== false && (
+                    <div className="flex justify-center pt-1">
+                      <button
+                        type="button"
+                        disabled={isLoadingMore}
+                        onClick={async () => {
+                          if (!activeTab || isLoadingMore) return;
+                          setIsLoadingMore(true);
+                          try {
+                            await onLoadMorePictures(activeTab.id);
+                          } finally {
+                            setIsLoadingMore(false);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:border-rose-400 dark:hover:border-rose-500 text-xs sm:text-sm font-bold text-rose-700 dark:text-rose-300 shadow-sm transition-all disabled:opacity-50 cursor-pointer`}
+                      >
+                        {isLoadingMore ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Plus className="w-4 h-4" />
+                        )}
+                        <span>{isLoadingMore ? ui.picturesLoadingMore : ui.picturesLoadMore}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </motion.div>

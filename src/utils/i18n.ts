@@ -128,24 +128,29 @@ export interface UiDictionary {
   picturesLoadingDesc: string;
   picturesAddTabPrefix: string;
   picturesAddTabPlaceholder: string;
-  picturesAddTabBtn: string;
-  picturesEmpty: string;
-  wordsBanner: string;
-  wordsLoadingTitle: string;
-  wordsLoadingDesc: string;
-  wordListen: string;
-  wordSeeImages: string;
-  wordPhoneticsLabel: string;
-  wordMeaningLabel: string;
-  wordExamplesLabel: string;
-  wordCitationsLabel: string;
-  wordRelatedLabel: string;
-  sitesBanner: string;
-  sitesLoadingTitle: string;
-  sitesLoadingDesc: string;
-  sitesResultsLabel: string;
-  sitesEmpty: string;
-  footerModesSummary: string;
+    picturesAddTabBtn: string;
+    picturesEmpty: string;
+    picturesLoadMore: string;
+    picturesLoadingMore: string;
+    wordsBanner: string;
+    wordsLoadingTitle: string;
+    wordsLoadingDesc: string;
+    wordListen: string;
+    wordSeeImages: string;
+    wordPhoneticsLabel: string;
+    wordMeaningLabel: string;
+    wordExamplesLabel: string;
+    wordCitationsLabel: string;
+    wordRelatedLabel: string;
+    sitesBanner: string;
+    sitesLoadingTitle: string;
+    sitesLoadingDesc: string;
+    sitesResultsLabel: string;
+    sitesEmpty: string;
+    sitesLoadMore: string;
+    sitesLoadingMore: string;
+    sitesCountUnit: string;
+    footerModesSummary: string;
 }
 
 const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
@@ -256,6 +261,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: '例: 夜景 / 構造 / 図解',
     picturesAddTabBtn: 'タブ追加',
     picturesEmpty: 'この組み合わせの画像が見つかりませんでした。別のタブやキーワードをお試しください。',
+    picturesLoadMore: 'もっと画像を読み込む',
+    picturesLoadingMore: '追加の画像を取得しています...',
     wordsBanner: 'AXOVARA WORDS · 単語・発音記号・意味・例文・引用源',
     wordsLoadingTitle: 'の発音記号・意味・例文・引用源を整理中...',
     wordsLoadingDesc: '辞書データや解説ページを確認してわかりやすくまとめています',
@@ -271,6 +278,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: 'サイト名・直接URL・キーワードに一致する箇所を一覧表示します',
     sitesResultsLabel: '検索結果:',
     sitesEmpty: '一致するWebサイトが見つかりませんでした。別のキーワードをお試しください。',
+    sitesLoadMore: 'もっとサイトを探す',
+    sitesLoadingMore: 'さらにサイトを検索しています...',
+    sitesCountUnit: '件',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — 根拠統合・ビジュアル・辞書・Web検索',
   },
   en: {
@@ -380,6 +390,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: 'e.g. diagram / night / architecture',
     picturesAddTabBtn: 'Add Tab',
     picturesEmpty: 'No images found for this combination. Try another tab or keyword.',
+    picturesLoadMore: 'Load more images',
+    picturesLoadingMore: 'Fetching more images...',
     wordsBanner: 'AXOVARA WORDS · Word · Phonetics · Meaning · Examples · Citations',
     wordsLoadingTitle: ' — Looking up phonetics, meaning, examples & citations...',
     wordsLoadingDesc: 'Checking dictionaries and references',
@@ -395,6 +407,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: 'Listing site names, direct URLs, and keyword-matched snippets',
     sitesResultsLabel: 'Results for:',
     sitesEmpty: 'No matching sites found. Try different keywords.',
+    sitesLoadMore: 'Load more sites',
+    sitesLoadingMore: 'Finding additional websites...',
+    sitesCountUnit: 'sites',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — Synthesis · Visuals · Dictionary · Web',
   },
   zh: {
@@ -504,6 +519,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: '例如：夜景 / 结构 / 图解',
     picturesAddTabBtn: '添加标签',
     picturesEmpty: '未找到该组合的图片，请尝试其他标签或关键词。',
+    picturesLoadMore: '加载更多图片',
+    picturesLoadingMore: '正在获取更多图片...',
     wordsBanner: 'AXOVARA WORDS · 词条 · 音标 · 释义 · 例句 · 引用源',
     wordsLoadingTitle: ' — 正在整理音标、释义、例句与引用源...',
     wordsLoadingDesc: '正在检索词典与百科参考资料',
@@ -519,6 +536,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: '展示网站名称、直接链接与匹配正文片段',
     sitesResultsLabel: '搜索结果:',
     sitesEmpty: '未找到匹配网站，请尝试更换关键词。',
+    sitesLoadMore: '加载更多网站',
+    sitesLoadingMore: '正在搜集更多网站...',
+    sitesCountUnit: '条',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — 循证报告 · 搜图 · 词典 · 网页检索',
   },
   ko: {
@@ -628,6 +648,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: '예: 야경 / 구조 / 도표',
     picturesAddTabBtn: '탭 추가',
     picturesEmpty: '해당 조합의 이미지를 찾지 못했습니다.',
+    picturesLoadMore: '이미지 더 불러오기',
+    picturesLoadingMore: '추가 이미지를 불러오는 중...',
     wordsBanner: 'AXOVARA WORDS · 단어 · 발음기호 · 의미 · 예문 · 출처',
     wordsLoadingTitle: '의 발음기호·의미·예문·출처 정리 중...',
     wordsLoadingDesc: '사전 및 백과 출처를 확인하고 있습니다',
@@ -643,6 +665,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: '사이트명, 직접 URL, 키워드 일치 부분을 나열합니다',
     sitesResultsLabel: '검색 결과:',
     sitesEmpty: '일치하는 웹사이트가 없습니다.',
+    sitesLoadMore: '사이트 더 찾기',
+    sitesLoadingMore: '추가 웹사이트를 찾는 중...',
+    sitesCountUnit: '건',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — 리서치 · 이미지 · 사전 · 웹검색',
   },
   es: {
@@ -752,6 +777,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: 'Ej.: diagrama / arquitectura',
     picturesAddTabBtn: 'Añadir',
     picturesEmpty: 'No se encontraron imágenes para esta combinación.',
+    picturesLoadMore: 'Cargar más imágenes',
+    picturesLoadingMore: 'Buscando más imágenes...',
     wordsBanner: 'AXOVARA WORDS · Palabra · Fonética · Significado · Ejemplos · Citas',
     wordsLoadingTitle: ' — Consultando fonética, significado y citas...',
     wordsLoadingDesc: 'Consultando diccionarios y enciclopedias',
@@ -767,6 +794,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: 'Mostrando nombre del sitio, URL directa y extracto',
     sitesResultsLabel: 'Resultados:',
     sitesEmpty: 'No se encontraron sitios web coincidentes.',
+    sitesLoadMore: 'Cargar más sitios',
+    sitesLoadingMore: 'Buscando más sitios web...',
+    sitesCountUnit: 'sitios',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — Investigación · Imágenes · Diccionario · Web',
   },
   fr: {
@@ -876,6 +906,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: 'Ex. : schéma / architecture',
     picturesAddTabBtn: 'Ajouter',
     picturesEmpty: 'Aucune image trouvée pour cette combinaison.',
+    picturesLoadMore: 'Charger plus d’images',
+    picturesLoadingMore: 'Recherche d’images supplémentaires...',
     wordsBanner: 'AXOVARA WORDS · Mot · Phonétique · Sens · Exemples · Citations',
     wordsLoadingTitle: ' — Recherche phonétique, sens et citations...',
     wordsLoadingDesc: 'Consultation des dictionnaires et encyclopédies',
@@ -891,6 +923,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: 'Affichage du nom, de l’URL directe et des extraits correspondants',
     sitesResultsLabel: 'Résultats :',
     sitesEmpty: 'Aucun site correspondant trouvé.',
+    sitesLoadMore: 'Charger plus de sites',
+    sitesLoadingMore: 'Recherche de sites supplémentaires...',
+    sitesCountUnit: 'sites',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — Recherche · Images · Dictionnaire · Web',
   },
   de: {
@@ -1000,6 +1035,8 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     picturesAddTabPlaceholder: 'z. B. Diagramm / Architektur',
     picturesAddTabBtn: 'Tab hinzufügen',
     picturesEmpty: 'Keine Bilder für diese Kombination gefunden.',
+    picturesLoadMore: 'Mehr Bilder laden',
+    picturesLoadingMore: 'Weitere Bilder werden geladen...',
     wordsBanner: 'AXOVARA WORDS · Wort · Lautschrift · Bedeutung · Beispiele · Quellen',
     wordsLoadingTitle: ' — Lautschrift, Bedeutung & Quellen werden geladen...',
     wordsLoadingDesc: 'Wörterbücher und Nachschlagewerke werden geprüft',
@@ -1015,6 +1052,9 @@ const DICTIONARIES: Record<SupportedLanguageCode, UiDictionary> = {
     sitesLoadingDesc: 'Websitenamen, direkte URLs und passende Textstellen',
     sitesResultsLabel: 'Ergebnisse:',
     sitesEmpty: 'Keine passenden Websites gefunden.',
+    sitesLoadMore: 'Mehr Websites laden',
+    sitesLoadingMore: 'Weitere Websites werden gesucht...',
+    sitesCountUnit: 'Seiten',
     footerModesSummary: 'RESEARCH · PICTURES · WORDS · SITES — Recherche · Bilder · Wörterbuch · Web',
   },
 };

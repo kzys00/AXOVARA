@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -22,6 +22,7 @@ interface SitesViewProps {
   query: string;
   onQueryChange: (q: string) => void;
   onSearch: (q: string) => void;
+  onLoadMoreSites?: () => Promise<void>;
   result: SitesSearchResult | null;
   isLoading: boolean;
   error: string | null;
@@ -55,6 +56,7 @@ export const SitesView: React.FC<SitesViewProps> = ({
   query,
   onQueryChange,
   onSearch,
+  onLoadMoreSites,
   result,
   isLoading,
   error,
@@ -65,6 +67,7 @@ export const SitesView: React.FC<SitesViewProps> = ({
 }) => {
   const ui = getUiText(targetLanguage);
   const modeCfg = APP_MODE_CONFIG.sites;
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
 
   const handleSaveSite = (site: SiteSearchItem) => {
     onAddToCanvas({
@@ -160,7 +163,9 @@ export const SitesView: React.FC<SitesViewProps> = ({
               {ui.sitesResultsLabel}{' '}
               <strong className="text-slate-800 dark:text-slate-200">{result.query}</strong>
             </span>
-            <span className="tabular-nums font-mono">{result.items.length}</span>
+            <span className="tabular-nums font-mono font-semibold text-teal-700 dark:text-teal-300">
+              {result.items.length} {ui.sitesCountUnit}
+            </span>
           </div>
 
           {result.items.length === 0 ? (
@@ -168,63 +173,91 @@ export const SitesView: React.FC<SitesViewProps> = ({
               {ui.sitesEmpty}
             </div>
           ) : (
-            <div className={`divide-y ${modeCfg.cardBorder} space-y-5`}>
-              {result.items.map((site, idx) => {
-                const isSaved = canvasItems.some((c) => c.id === site.id || c.url === site.url);
-                return (
-                  <article key={site.id} className={idx > 0 ? 'pt-5 space-y-1.5' : 'space-y-1.5'}>
-                    {/* サイト名 + URL */}
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                          <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>{site.siteName}</span>
+            <div className="space-y-5">
+              <div className={`divide-y ${modeCfg.cardBorder} space-y-5`}>
+                {result.items.map((site, idx) => {
+                  const isSaved = canvasItems.some((c) => c.id === site.id || c.url === site.url);
+                  return (
+                    <article key={site.id} className={idx > 0 ? 'pt-5 space-y-1.5' : 'space-y-1.5'}>
+                      {/* サイト名 + URL */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>{site.siteName}</span>
+                          </div>
+                          <a
+                            href={site.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block text-[11px] font-mono text-slate-500 dark:text-slate-400 hover:underline break-all"
+                          >
+                            {site.url}
+                          </a>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSaveSite(site)}
+                          disabled={isSaved}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            isSaved
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300'
+                              : `${modeCfg.cardMutedSurface} hover:bg-teal-50 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border ${modeCfg.cardBorder}`
+                          }`}
+                        >
+                          {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                          <span>{isSaved ? ui.addedToCanvas : ui.addToCanvas}</span>
+                        </button>
+                      </div>
+
+                      {/* クリック可能なページタイトル */}
+                      <h2 className="text-base sm:text-lg font-bold text-teal-700 dark:text-teal-300 leading-snug">
                         <a
                           href={site.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="block text-[11px] font-mono text-slate-500 dark:text-slate-400 hover:underline break-all"
+                          className="hover:underline inline-flex items-center gap-1.5"
                         >
-                          {site.url}
+                          <span>{site.title}</span>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
                         </a>
-                      </div>
+                      </h2>
 
-                      <button
-                        type="button"
-                        onClick={() => handleSaveSite(site)}
-                        disabled={isSaved}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                          isSaved
-                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300'
-                            : `${modeCfg.cardMutedSurface} hover:bg-teal-50 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border ${modeCfg.cardBorder}`
-                        }`}
-                      >
-                        {isSaved ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                        <span>{isSaved ? ui.addedToCanvas : ui.addToCanvas}</span>
-                      </button>
-                    </div>
+                      {/* キーワードに適する部分の書抜 */}
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {highlightKeywords(site.excerpt, site.matchedKeywords)}
+                      </p>
+                    </article>
+                  );
+                })}
+              </div>
 
-                    {/* クリック可能なページタイトル */}
-                    <h2 className="text-base sm:text-lg font-bold text-teal-700 dark:text-teal-300 leading-snug">
-                      <a
-                        href={site.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="hover:underline inline-flex items-center gap-1.5"
-                      >
-                        <span>{site.title}</span>
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                      </a>
-                    </h2>
-
-                    {/* キーワードに適する部分の書抜 */}
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {highlightKeywords(site.excerpt, site.matchedKeywords)}
-                    </p>
-                  </article>
-                );
-              })}
+              {onLoadMoreSites && result.hasMore !== false && (
+                <div className={`pt-4 border-t ${modeCfg.cardBorder} flex justify-center`}>
+                  <button
+                    type="button"
+                    disabled={isLoadingMore}
+                    onClick={async () => {
+                      if (isLoadingMore) return;
+                      setIsLoadingMore(true);
+                      try {
+                        await onLoadMoreSites();
+                      } finally {
+                        setIsLoadingMore(false);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} hover:border-teal-400 dark:hover:border-teal-500 text-xs sm:text-sm font-bold text-teal-700 dark:text-teal-300 transition-all disabled:opacity-50 cursor-pointer`}
+                  >
+                    {isLoadingMore ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Plus className="w-4 h-4" />
+                    )}
+                    <span>{isLoadingMore ? ui.sitesLoadingMore : ui.sitesLoadMore}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

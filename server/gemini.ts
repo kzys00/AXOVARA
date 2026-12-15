@@ -151,7 +151,10 @@ export async function resolveRealUrl(rawUrl: string): Promise<string | null> {
 /**
  * Safely fetches plain text body AND candidate diagrams/figures from a public webpage.
  */
-export async function fetchPageDetailsAndFigures(rawUrl: string): Promise<{
+export async function fetchPageDetailsAndFigures(
+  rawUrl: string,
+  maxImages: number = 10
+): Promise<{
   plainText: string;
   imageUrls: { imageUrl: string; alt: string }[];
 }> {
@@ -159,15 +162,17 @@ export async function fetchPageDetailsAndFigures(rawUrl: string): Promise<{
     return { plainText: '', imageUrls: [] };
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
+  const timer = setTimeout(() => controller.abort(), 2500);
   try {
     const res = await fetch(rawUrl, {
       method: 'GET',
       redirect: 'follow',
       signal: controller.signal,
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; AxovaraReader/1.0)',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         Accept: 'text/html, text/plain, application/xhtml+xml',
+        'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
       },
     });
     clearTimeout(timer);
@@ -179,57 +184,104 @@ export async function fetchPageDetailsAndFigures(rawUrl: string): Promise<{
       return { plainText: '', imageUrls: [] };
     }
 
-    const raw = (await res.text()).slice(0, 140000);
+    const raw = (await res.text()).slice(0, 180000);
     const imageUrls: { imageUrl: string; alt: string }[] = [];
     const seenImg = new Set<string>();
+    const imgLimit = Math.max(1, Math.min(20, maxImages));
+
+    const blockedImgPatterns = [
+      'favicon',
+      'logo',
+      'avatar',
+      'icon',
+      'badge',
+      'pixel',
+      'sprite',
+      'spacer',
+      '1x1',
+      'blank.',
+      'spinner',
+      'loading',
+      'gravatar',
+      'emoji',
+      'doubleclick',
+      'adsystem',
+      'analytics',
+      '.svg',
+      '.ico',
+      '.gif',
+    ];
 
     const tryAddImg = (candidate: string, alt: string) => {
+      if (imageUrls.length >= imgLimit) return;
+      const cleanedCandidate = candidate.replace(/&amp;/g, '&').trim();
+      if (!cleanedCandidate || cleanedCandidate.startsWith('data:')) return;
       try {
-        const resolved = new URL(candidate, res.url).toString();
+        const resolved = new URL(cleanedCandidate, res.url).toString();
         const lower = resolved.toLowerCase();
         if (
           !isSafeExternalUrl(resolved) ||
-          seenImg.has(resolved) ||
-          lower.includes('favicon') ||
-          lower.includes('logo') ||
-          lower.includes('avatar') ||
-          lower.includes('icon') ||
-          lower.includes('badge') ||
-          lower.includes('pixel') ||
-          lower.endsWith('.ico')
+          seenImg.has(lower) ||
+          blockedImgPatterns.some((pat) => lower.includes(pat))
         ) {
           return;
         }
-        seenImg.add(resolved);
+        seenImg.add(lower);
         imageUrls.push({ imageUrl: resolved, alt: alt.trim() });
       } catch {
         // ignore invalid image URL
       }
     };
 
-    // Extract Wikimedia / article diagram images and og:image
-    const ogMatch = raw.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
-    if (ogMatch?.[1]) {
-      tryAddImg(ogMatch[1], '記事アイキャッチ・図版');
+    // Extract og:image & twitter:image (handle both attribute orders)
+    const metaImgPatterns = [
+      /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image(?::src)?)["'][^>]+content=["']([^"']+)["']/gi,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image(?::src)?)["']/gi,
+    ];
+    for (const pat of metaImgPatterns) {
+      let m;
+      while ((m = pat.exec(raw)) !== null && imageUrls.length < imgLimit) {
+        if (m[1]) tryAddImg(m[1], '記事アイキャッチ・図版');
+      }
     }
 
-    const imgRegex = /<img[^>]+src=["']([^"']+)["'][^>]*>/gi;
+    // Extract <img> candidates (src, data-src, data-lazy-src, data-original, srcset)
+    const imgRegex = /<img\b[^>]*>/gi;
     let imgMatch;
-    while ((imgMatch = imgRegex.exec(raw)) !== null && imageUrls.length < 4) {
+    while ((imgMatch = imgRegex.exec(raw)) !== null && imageUrls.length < imgLimit) {
       const tag = imgMatch[0];
-      const src = imgMatch[1];
-      if (src.startsWith('data:')) continue;
-      const altMatch = tag.match(/alt=["']([^"']*)["']/i);
-      const alt = altMatch?.[1] || 'Web資料内の図版';
+      // Skip explicit tiny tracking pixels by width/height attributes
+      const widthMatch = tag.match(/\bwidth=["']?(\d+)/i);
+      const heightMatch = tag.match(/\bheight=["']?(\d+)/i);
       if (
-        src.toLowerCase().includes('.png') ||
-        src.toLowerCase().includes('.jpg') ||
-        src.toLowerCase().includes('.jpeg') ||
-        src.toLowerCase().includes('.webp') ||
-        src.toLowerCase().includes('upload.wikimedia.org')
+        (widthMatch && Number(widthMatch[1]) > 0 && Number(widthMatch[1]) < 64) ||
+        (heightMatch && Number(heightMatch[1]) > 0 && Number(heightMatch[1]) < 64)
       ) {
-        tryAddImg(src, alt);
+        continue;
       }
+
+      const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
+      const alt = altMatch?.[1] || 'Web資料内の図版';
+
+      const dataSrc =
+        tag.match(/\bdata-original=["']([^"']+)["']/i)?.[1] ||
+        tag.match(/\bdata-lazy-src=["']([^"']+)["']/i)?.[1] ||
+        tag.match(/\bdata-src=["']([^"']+)["']/i)?.[1];
+      const directSrc = tag.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+      const srcset = tag.match(/\bsrcset=["']([^"']+)["']/i)?.[1];
+
+      let chosen = dataSrc || directSrc || '';
+      if ((!chosen || chosen.startsWith('data:')) && srcset) {
+        const candidates = srcset
+          .split(',')
+          .map((part) => part.trim().split(/\s+/)[0])
+          .filter(Boolean);
+        if (candidates.length > 0) {
+          chosen = candidates[candidates.length - 1];
+        }
+      }
+      if (!chosen || chosen.startsWith('data:')) continue;
+      tryAddImg(chosen, alt);
     }
 
     const cleaned = raw
@@ -284,13 +336,120 @@ export function extractCompactKeywords(rawQuery: string): string {
   return parts.join(' ') || rawQuery.trim().slice(0, 40);
 }
 
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function classifyUrlAuthority(domain: string): 'official' | 'paper' | 'community' | 'benchmark' {
+  const dom = domain.toLowerCase();
+  if (
+    dom.includes('.go.jp') ||
+    dom.includes('.gov') ||
+    dom.includes('.edu') ||
+    dom.includes('.ac.jp') ||
+    dom.startsWith('docs.') ||
+    dom.startsWith('developer.') ||
+    dom.includes('wikipedia.org') ||
+    dom.endsWith('.org')
+  ) {
+    return 'official';
+  }
+  return 'benchmark';
+}
+
+export async function fetchBingRssItems(
+  query: string,
+  firstOffset: number = 1,
+  lang: SupportedLanguageCode = 'ja'
+): Promise<DirectWebSource[]> {
+  const clean = String(query || '').trim();
+  if (!clean) return [];
+  const items: DirectWebSource[] = [];
+  try {
+    const isAscii = /^[\x00-\x7F]+$/.test(clean);
+    const hasKana = /[\u3040-\u309F\u30A0-\u30FF]/.test(clean);
+    let localeParam = `setlang=${encodeURIComponent(lang)}`;
+    if (isAscii) {
+      localeParam = 'setlang=en';
+    } else if (lang === 'ja' || hasKana) {
+      // Empirically verified: cc=JP&setlang=ja avoids Taiwan IP bias while mkt=ja-JP returns 0 items.
+      localeParam = 'cc=JP&setlang=ja';
+    }
+    const url = `https://www.bing.com/search?q=${encodeURIComponent(clean)}&format=rss&first=${Math.max(1, firstOffset)}&${localeParam}`;
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(3200),
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Accept: 'application/rss+xml, application/xml, text/xml',
+      },
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+    let match;
+    while ((match = itemRegex.exec(xml)) !== null) {
+      const block = match[1];
+      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+      const descMatch = block.match(/<description>([\s\S]*?)<\/description>/i);
+      const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : '';
+      if (!rawLink || !isSafeExternalUrl(rawLink) || isGoogleSearchOrRedirectUrl(rawLink)) {
+        continue;
+      }
+      const dom = extractDomain(rawLink);
+      if (dom.includes('bing.com')) continue;
+      const title = titleMatch ? decodeXmlEntities(titleMatch[1]) : dom;
+      const snippet = descMatch ? decodeXmlEntities(descMatch[1]) : `${title} (${dom}) に関するWeb情報ページ。`;
+      if (!title) continue;
+      items.push({
+        title,
+        url: rawLink,
+        domain: dom,
+        source: dom,
+        snippet,
+        year: '2026',
+        sourceType: classifyUrlAuthority(dom),
+      });
+    }
+  } catch {
+    // ignore Bing RSS failure
+  }
+  return items;
+}
+
+function buildRelevanceTokens(queryStr: string): string[] {
+  return String(queryStr || '')
+    .toLowerCase()
+    .split(/[\s,、。・　/]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+}
+
+function matchesQueryRelevance(text: string, tokens: string[]): boolean {
+  if (tokens.length === 0) return true;
+  const lower = text.toLowerCase();
+  return tokens.some((tok) => lower.includes(tok));
+}
+
 /**
- * Fetches direct, non-redirect web articles from open web knowledge APIs
- * (Wikipedia, Qiita, Zenn, GitHub, HackerNews, arXiv, Crossref, DuckDuckGo).
+ * Fetches direct, non-redirect web articles from open web search & knowledge APIs
+ * (Bing RSS multi-page, Wikipedia, OpenAlex, Qiita, Zenn, GitHub, HackerNews, arXiv, Crossref, DuckDuckGo).
  */
 export async function fetchDirectWebArticles(
   query: string,
-  lang: SupportedLanguageCode = 'ja'
+  lang: SupportedLanguageCode = 'ja',
+  options?: { page?: number; englishQuery?: string }
 ): Promise<DirectWebSource[]> {
   const results: DirectWebSource[] = [];
   const seen = new Set<string>();
@@ -302,16 +461,31 @@ export async function fetchDirectWebArticles(
     results.push(item);
   };
 
+  const page = Math.max(1, options?.page || 1);
   const wikiLang = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'].includes(lang) ? lang : 'ja';
   const compactQuery = extractCompactKeywords(query);
 
   const runBatch = async (q: string) => {
+    const bingFirst1 = (page - 1) * 20 + 1;
+    const bingFirst2 = (page - 1) * 20 + 11;
+    const qTokens = buildRelevanceTokens(q);
+
     const tasks: Promise<void>[] = [
+      // 0. Bing Web Search RSS (2 paginated offsets in parallel for broad real-web coverage)
+      (async () => {
+        const [p1, p2] = await Promise.all([
+          fetchBingRssItems(q, bingFirst1, lang),
+          fetchBingRssItems(q, bingFirst2, lang),
+        ]);
+        for (const item of [...p1, ...p2]) addItem(item);
+      })(),
+
       // 1. Wikipedia (Selected language + English fallback)
       (async () => {
+        const srOffset = (page - 1) * 8;
         for (const wl of Array.from(new Set([wikiLang, 'en']))) {
           try {
-            const url = `https://${wl}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=6&format=json&utf8=1`;
+            const url = `https://${wl}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=10&sroffset=${srOffset}&format=json&utf8=1`;
             const res = await fetch(url, { signal: AbortSignal.timeout(2800) });
             if (!res.ok) continue;
             const data = await res.json();
@@ -332,28 +506,79 @@ export async function fetchDirectWebArticles(
         }
       })(),
 
-      // 2. Qiita API
+      // 2. OpenAlex Academic & Institutional Literature API
       (async () => {
         try {
           const res = await fetch(
-            `https://qiita.com/api/v2/items?query=${encodeURIComponent(q)}&per_page=8`,
+            `https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=10&page=${page}&select=id,doi,title,publication_year,primary_location,abstract_inverted_index`,
+            {
+              signal: AbortSignal.timeout(3000),
+              headers: { 'User-Agent': 'AxovaraResearch/1.0 (mailto:research@axovara.local)' },
+            }
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          for (const work of data.results || []) {
+            const title = String(work.title || '').replace(/\s+/g, ' ').trim();
+            const targetUrl = String(
+              work.primary_location?.landing_page_url || work.doi || work.id || ''
+            );
+            if (!title || !targetUrl) continue;
+            const dom = extractDomain(targetUrl);
+            const venue = String(work.primary_location?.source?.display_name || 'OpenAlex Academic');
+            let abstractText = '';
+            if (work.abstract_inverted_index && typeof work.abstract_inverted_index === 'object') {
+              const pairs: Array<[number, string]> = [];
+              for (const [word, positions] of Object.entries(work.abstract_inverted_index as Record<string, number[]>)) {
+                if (Array.isArray(positions)) {
+                  for (const pos of positions) {
+                    if (pos < 60) pairs.push([pos, word]);
+                  }
+                }
+              }
+              pairs.sort((a, b) => a[0] - b[0]);
+              abstractText = pairs.map((p) => p[1]).join(' ').slice(0, 260);
+            }
+            addItem({
+              title,
+              url: targetUrl,
+              domain: dom,
+              source: venue,
+              snippet: abstractText || `${venue} 収録の学術研究・専門資料（${work.publication_year || 2026}年）。`,
+              year: String(work.publication_year || '2026'),
+              sourceType: 'paper',
+            });
+          }
+        } catch {}
+      })(),
+
+      // 3. Qiita API (relevance-checked to reject fallback timeline items)
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://qiita.com/api/v2/items?query=${encodeURIComponent(q)}&per_page=10&page=${page}`,
             { signal: AbortSignal.timeout(2800) }
           );
           if (!res.ok) return;
           const items = await res.json();
           if (Array.isArray(items)) {
             for (const item of items) {
+              const titleStr = String(item.title || '');
               const bodySnippet = String(item.body || '')
                 .replace(/[#*`>\[\]()]/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim()
                 .slice(0, 260);
+              const tagNames = Array.isArray(item.tags) ? item.tags.map((t: any) => t?.name || '').join(' ') : '';
+              if (!matchesQueryRelevance(`${titleStr} ${bodySnippet} ${tagNames}`, qTokens)) {
+                continue;
+              }
               addItem({
-                title: String(item.title || ''),
+                title: titleStr,
                 url: String(item.url || ''),
                 domain: 'qiita.com',
                 source: `Qiita (${item.user?.id || 'Engineer'})`,
-                snippet: bodySnippet || `${item.title} に関する実践記事・技術検証ノート。`,
+                snippet: bodySnippet || `${titleStr} に関する実践記事・技術検証ノート。`,
                 year: item.created_at ? String(item.created_at).slice(0, 4) : '2026',
                 sourceType: 'community',
               });
@@ -362,11 +587,11 @@ export async function fetchDirectWebArticles(
         } catch {}
       })(),
 
-      // 3. Zenn API (Technical articles)
+      // 4. Zenn API (Technical articles, relevance-checked)
       (async () => {
         try {
           const res = await fetch(
-            `https://zenn.dev/api/articles?q=${encodeURIComponent(q)}&order=liked&count=6`,
+            `https://zenn.dev/api/articles?q=${encodeURIComponent(q)}&order=liked&count=10&page=${page}`,
             { signal: AbortSignal.timeout(2800) }
           );
           if (!res.ok) return;
@@ -374,12 +599,14 @@ export async function fetchDirectWebArticles(
           for (const art of data.articles || []) {
             const pathStr = art.path || (art.user?.username && art.slug ? `/${art.user.username}/articles/${art.slug}` : '');
             if (!pathStr) continue;
+            const titleStr = String(art.title || '');
+            if (!matchesQueryRelevance(titleStr, qTokens)) continue;
             addItem({
-              title: String(art.title || ''),
+              title: titleStr,
               url: `https://zenn.dev${pathStr}`,
               domain: 'zenn.dev',
               source: `Zenn (${art.user?.name || art.user?.username || 'Engineer'})`,
-              snippet: `${art.title}（${art.liked_count ?? 0} likes, ${art.body_letters_count ?? 0}文字）の技術解説記事。`,
+              snippet: `${titleStr}（${art.liked_count ?? 0} likes, ${art.body_letters_count ?? 0}文字）の技術解説記事。`,
               year: art.published_at ? String(art.published_at).slice(0, 4) : '2026',
               sourceType: 'community',
             });
@@ -387,11 +614,11 @@ export async function fetchDirectWebArticles(
         } catch {}
       })(),
 
-      // 4. GitHub Repositories Search
+      // 5. GitHub Repositories Search (relevance-checked)
       (async () => {
         try {
           const res = await fetch(
-            `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&per_page=6`,
+            `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&per_page=8&page=${page}`,
             {
               signal: AbortSignal.timeout(2800),
               headers: { 'User-Agent': 'aistudio-build' },
@@ -400,12 +627,15 @@ export async function fetchDirectWebArticles(
           if (!res.ok) return;
           const data = await res.json();
           for (const repo of data.items || []) {
+            const fullName = String(repo.full_name || '');
+            const desc = String(repo.description || '');
+            if (!matchesQueryRelevance(`${fullName} ${desc}`, qTokens)) continue;
             addItem({
-              title: `${repo.full_name} — ${repo.description ? String(repo.description).slice(0, 80) : 'GitHub Repository'}`,
+              title: `${fullName} — ${desc ? desc.slice(0, 80) : 'GitHub Repository'}`,
               url: String(repo.html_url || ''),
               domain: 'github.com',
               source: `GitHub (★${repo.stargazers_count ?? 0})`,
-              snippet: `${repo.description || repo.full_name}（言語: ${repo.language || 'Various'}, Stars: ${repo.stargazers_count ?? 0}）`,
+              snippet: `${desc || fullName}（言語: ${repo.language || 'Various'}, Stars: ${repo.stargazers_count ?? 0}）`,
               year: repo.updated_at ? String(repo.updated_at).slice(0, 4) : '2026',
               sourceType: 'official',
             });
@@ -413,11 +643,11 @@ export async function fetchDirectWebArticles(
         } catch {}
       })(),
 
-      // 5. Hacker News Algolia Search
+      // 6. Hacker News Algolia Search
       (async () => {
         try {
           const res = await fetch(
-            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&hitsPerPage=6`,
+            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&hitsPerPage=10&page=${page - 1}`,
             { signal: AbortSignal.timeout(2800) }
           );
           if (!res.ok) return;
@@ -425,12 +655,14 @@ export async function fetchDirectWebArticles(
           for (const hit of data.hits || []) {
             const targetUrl = hit.url || `https://news.ycombinator.com/item?id=${hit.objectID}`;
             const dom = extractDomain(targetUrl);
+            const titleStr = String(hit.title || '');
+            if (!matchesQueryRelevance(`${titleStr} ${targetUrl}`, qTokens)) continue;
             addItem({
-              title: String(hit.title || ''),
+              title: titleStr,
               url: targetUrl,
               domain: dom,
               source: `Hacker News / ${dom}`,
-              snippet: `${hit.title}（Points: ${hit.points ?? 0}, Comments: ${hit.num_comments ?? 0}）に関する議論と一次記事。`,
+              snippet: `${titleStr}（Points: ${hit.points ?? 0}, Comments: ${hit.num_comments ?? 0}）に関する議論と一次記事。`,
               year: hit.created_at ? String(hit.created_at).slice(0, 4) : '2026',
               sourceType: 'community',
             });
@@ -438,11 +670,12 @@ export async function fetchDirectWebArticles(
         } catch {}
       })(),
 
-      // 6. arXiv Academic Papers API
+      // 7. arXiv Academic Papers API
       (async () => {
         try {
+          const startIdx = (page - 1) * 8;
           const res = await fetch(
-            `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&max_results=6`,
+            `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&max_results=8&start=${startIdx}`,
             { signal: AbortSignal.timeout(3000) }
           );
           if (!res.ok) return;
@@ -468,11 +701,12 @@ export async function fetchDirectWebArticles(
         } catch {}
       })(),
 
-      // 7. Crossref Peer-Reviewed Academic Literature API
+      // 8. Crossref Peer-Reviewed Academic Literature API
       (async () => {
         try {
+          const offset = (page - 1) * 8;
           const res = await fetch(
-            `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=5&select=DOI,URL,title,container-title,published`,
+            `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=8&offset=${offset}&select=DOI,URL,title,container-title,published`,
             { signal: AbortSignal.timeout(3000) }
           );
           if (!res.ok) return;
@@ -499,12 +733,12 @@ export async function fetchDirectWebArticles(
         } catch {}
       })(),
 
-      // 8. DuckDuckGo HTML Web Search (Best-effort general web)
+      // 9. DuckDuckGo HTML Web Search (Best-effort fast fallback)
       (async () => {
         try {
           const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
           const res = await fetch(ddgUrl, {
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(1500),
             headers: {
               'User-Agent':
                 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -534,14 +768,6 @@ export async function fetchDirectWebArticles(
             const snippet = (match[3] || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
             if (!title) continue;
             const dom = extractDomain(href);
-            const isOfficial =
-              dom.includes('.go.jp') ||
-              dom.includes('.gov') ||
-              dom.includes('.edu') ||
-              dom.includes('.ac.jp') ||
-              dom.includes('docs.') ||
-              dom.includes('developer.') ||
-              dom.endsWith('.org');
             addItem({
               title,
               url: href,
@@ -549,7 +775,7 @@ export async function fetchDirectWebArticles(
               source: dom,
               snippet: snippet || `${title} (${dom}) に関するWeb情報ページ。`,
               year: '2026',
-              sourceType: isOfficial ? 'official' : 'benchmark',
+              sourceType: classifyUrlAuthority(dom),
             });
             count++;
           }
@@ -560,10 +786,51 @@ export async function fetchDirectWebArticles(
     await Promise.allSettled(tasks);
   };
 
-  await runBatch(query);
+  const parallelRuns: Promise<void>[] = [runBatch(query)];
+  const cleanEng = String(options?.englishQuery || '').trim();
+  if (cleanEng && cleanEng.toLowerCase() !== query.trim().toLowerCase()) {
+    parallelRuns.push(
+      (async () => {
+        const [bingEng, openAlexEng] = await Promise.all([
+          fetchBingRssItems(cleanEng, (page - 1) * 10 + 1, 'en'),
+          (async () => {
+            try {
+              const res = await fetch(
+                `https://api.openalex.org/works?search=${encodeURIComponent(cleanEng)}&per-page=8&page=${page}&select=id,doi,title,publication_year,primary_location`,
+                { signal: AbortSignal.timeout(2600) }
+              );
+              if (!res.ok) return [] as DirectWebSource[];
+              const data = await res.json();
+              return (data.results || [])
+                .map((w: any): DirectWebSource | null => {
+                  const u = String(w.primary_location?.landing_page_url || w.doi || w.id || '');
+                  if (!w.title || !u) return null;
+                  const dom = extractDomain(u);
+                  return {
+                    title: String(w.title),
+                    url: u,
+                    domain: dom,
+                    source: String(w.primary_location?.source?.display_name || dom),
+                    snippet: `${w.title} (${w.publication_year || 2026})`,
+                    year: String(w.publication_year || '2026'),
+                    sourceType: 'paper',
+                  };
+                })
+                .filter(Boolean) as DirectWebSource[];
+            } catch {
+              return [] as DirectWebSource[];
+            }
+          })(),
+        ]);
+        for (const item of [...bingEng, ...openAlexEng]) addItem(item);
+      })()
+    );
+  }
 
-  // If the original query was conversational/long and yielded very few results, retry with compact extracted keywords
-  if (results.length < 4 && compactQuery && compactQuery !== query.trim()) {
+  await Promise.all(parallelRuns);
+
+  // If still relatively sparse and query was long/conversational, run compact keywords too
+  if (results.length < 14 && compactQuery && compactQuery !== query.trim()) {
     await runBatch(compactQuery);
   }
 
@@ -1046,30 +1313,51 @@ export async function getHourlyRecentSearches(): Promise<{
 }
 
 /**
- * Fetches verified public web images for a query from Wikimedia Commons & Wikipedia PageImages APIs.
- * Used by AXOVARA [PICTURES] and report figure collection in AXOVARA [RESEARCH].
+ * Fetches verified public web images for a query across Openverse, Wikimedia Commons,
+ * Wikipedia PageImages & Embedded Article Images, plus scraped web pages (Bing RSS / Google Search Grounding).
+ * Supports bilingual expansion (`englishQuery`) and pagination (`page`, `excludeUrls`).
  */
 export async function fetchWebImagesForQuery(
   query: string,
   lang: SupportedLanguageCode = 'ja',
-  limit: number = 12
+  limit: number = 28,
+  options?: {
+    page?: number;
+    englishQuery?: string;
+    excludeUrls?: string[];
+    candidatePages?: { url: string; title: string }[];
+  }
 ): Promise<PictureItem[]> {
   const clean = String(query || '').trim();
   if (!clean) return [];
 
-  const maxCount = Math.max(1, Math.min(24, limit));
+  const pageNum = Math.max(1, options?.page || 1);
+  const maxCount = Math.max(1, Math.min(48, limit));
   const wikiLang = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'].includes(lang) ? lang : 'ja';
   const results: PictureItem[] = [];
-  const seenUrls = new Set<string>();
+  const seenUrls = new Set<string>(
+    (options?.excludeUrls || []).map((u) => String(u || '').trim().toLowerCase()).filter(Boolean)
+  );
+  let seqCounter = 0;
 
   const addImage = (item: PictureItem) => {
     if (results.length >= maxCount) return;
     const normImg = item.imageUrl.trim();
     const normThumb = (item.thumbnailUrl || item.imageUrl).trim();
     if (!isSafeExternalUrl(normImg) || !isSafeExternalUrl(normThumb)) return;
-    const key = normImg.toLowerCase();
-    if (seenUrls.has(key)) return;
-    seenUrls.add(key);
+    const lower = normImg.toLowerCase();
+    if (
+      lower.includes('.svg') ||
+      lower.includes('.ico') ||
+      lower.includes('favicon') ||
+      lower.includes('commons-logo') ||
+      lower.includes('ambox_') ||
+      lower.includes('edit-clear')
+    ) {
+      return;
+    }
+    if (seenUrls.has(lower)) return;
+    seenUrls.add(lower);
     results.push({
       ...item,
       imageUrl: normImg,
@@ -1077,11 +1365,50 @@ export async function fetchWebImagesForQuery(
     });
   };
 
+  const fetchOpenverseBatch = async (searchTerm: string) => {
+    try {
+      const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(searchTerm)}&page_size=24&page=${pageNum}&mature=false`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(3400),
+        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = Array.isArray(data?.results) ? data.results : [];
+      for (const it of items) {
+        if (results.length >= maxCount) break;
+        const imageUrl = String(it.url || '').trim();
+        const thumbnailUrl = String(it.thumbnail || it.url || '').trim();
+        if (!imageUrl) continue;
+        if (typeof it.width === 'number' && it.width > 0 && it.width < 120) continue;
+        if (typeof it.height === 'number' && it.height > 0 && it.height < 120) continue;
+        const landingUrl = String(it.foreign_landing_url || imageUrl);
+        const provider = String(it.source || it.provider || 'Openverse');
+        const licenseStr = it.license ? `${String(it.license).toUpperCase()}${it.license_version ? ` ${it.license_version}` : ''}` : undefined;
+        addImage({
+          id: `pic-ov-${pageNum}-${seqCounter++}-${Date.now()}`,
+          title: String(it.title || searchTerm).trim() || searchTerm,
+          imageUrl,
+          thumbnailUrl,
+          sourceTitle: provider,
+          sourceUrl: isSafeExternalUrl(landingUrl) ? landingUrl : imageUrl,
+          domain: extractDomain(isSafeExternalUrl(landingUrl) ? landingUrl : imageUrl),
+          width: typeof it.width === 'number' ? it.width : undefined,
+          height: typeof it.height === 'number' ? it.height : undefined,
+          license: licenseStr,
+        });
+      }
+    } catch {
+      // ignore Openverse failure
+    }
+  };
+
   const fetchCommonsBatch = async (searchTerm: string) => {
     try {
-      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=${Math.min(18, maxCount + 6)}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&origin=*`;
+      const offset = (pageNum - 1) * 20;
+      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=28&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&origin=*`;
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(3200),
+        signal: AbortSignal.timeout(3400),
         headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
       });
       if (!res.ok) return;
@@ -1109,7 +1436,7 @@ export async function fetchWebImagesForQuery(
         const licenseRaw = String(ii.extmetadata?.LicenseShortName?.value || '');
         const license = licenseRaw.replace(/<[^>]+>/g, '').trim() || undefined;
         addImage({
-          id: `pic-commons-${page.pageid || results.length}-${Date.now()}`,
+          id: `pic-commons-${page.pageid || seqCounter++}-${Date.now()}`,
           title: rawTitle || clean,
           imageUrl,
           thumbnailUrl,
@@ -1128,9 +1455,10 @@ export async function fetchWebImagesForQuery(
 
   const fetchWikipediaPageImages = async (searchTerm: string, wl: string) => {
     try {
-      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=8&prop=pageimages|info&piprop=thumbnail|original&pithumbsize=640&inprop=url&format=json&origin=*`;
+      const offset = (pageNum - 1) * 10;
+      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=12&gsroffset=${offset}&prop=pageimages|info&piprop=thumbnail|original&pithumbsize=640&inprop=url&format=json&origin=*`;
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(2800),
+        signal: AbortSignal.timeout(3000),
         headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
       });
       if (!res.ok) return;
@@ -1148,7 +1476,7 @@ export async function fetchWebImagesForQuery(
             `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
         );
         addImage({
-          id: `pic-wiki-${wl}-${page.pageid || results.length}-${Date.now()}`,
+          id: `pic-wiki-${wl}-${page.pageid || seqCounter++}-${Date.now()}`,
           title: String(page.title || clean),
           imageUrl: chosenFull,
           thumbnailUrl: chosenThumb,
@@ -1164,21 +1492,166 @@ export async function fetchWebImagesForQuery(
     }
   };
 
+  const fetchWikipediaEmbeddedImages = async (searchTerm: string, wl: string) => {
+    try {
+      const offset = (pageNum - 1) * 5;
+      const searchUrl = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6&gsroffset=${offset}&prop=images|info&imlimit=12&inprop=url&format=json&origin=*`;
+      const res = await fetch(searchUrl, {
+        signal: AbortSignal.timeout(3000),
+        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+      const fileToPage = new Map<string, { title: string; url: string }>();
+      const fileNames: string[] = [];
+
+      for (const page of pages) {
+        const pageUrl = String(
+          page.fullurl ||
+            `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
+        );
+        for (const im of Array.isArray(page.images) ? page.images : []) {
+          const fname = String(im?.title || '');
+          const lower = fname.toLowerCase();
+          if (
+            !fname ||
+            lower.endsWith('.svg') ||
+            lower.includes('commons-logo') ||
+            lower.includes('ambox') ||
+            lower.includes('question_book') ||
+            lower.includes('padlock') ||
+            lower.includes('speakerlink') ||
+            lower.includes('crystal_')
+          ) {
+            continue;
+          }
+          if (!fileToPage.has(fname)) {
+            fileToPage.set(fname, { title: String(page.title || clean), url: pageUrl });
+            fileNames.push(fname);
+          }
+          if (fileNames.length >= 24) break;
+        }
+        if (fileNames.length >= 24) break;
+      }
+
+      if (fileNames.length === 0) return;
+
+      const infoUrl = `https://${wl}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(fileNames.join('|'))}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&origin=*`;
+      const infoRes = await fetch(infoUrl, {
+        signal: AbortSignal.timeout(3000),
+        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+      });
+      if (!infoRes.ok) return;
+      const infoData = await infoRes.json();
+      const infoPages = Object.values((infoData?.query?.pages || {}) as Record<string, any>);
+
+      for (const p of infoPages) {
+        if (results.length >= maxCount) break;
+        const ii = Array.isArray(p?.imageinfo) ? p.imageinfo[0] : null;
+        if (!ii?.url) continue;
+        const mime = String(ii.mime || '').toLowerCase();
+        if (!mime.startsWith('image/') || mime.includes('svg') || mime.includes('tiff')) continue;
+        if (typeof ii.width === 'number' && ii.width > 0 && ii.width < 120) continue;
+        const originPage = fileToPage.get(String(p.title || ''));
+        const cleanTitle = String(p.title || originPage?.title || clean)
+          .replace(/^File:/i, '')
+          .replace(/^ファイル:/i, '')
+          .replace(/\.[a-z0-9]{2,5}$/i, '')
+          .replace(/_/g, ' ')
+          .trim();
+        addImage({
+          id: `pic-wikiemb-${wl}-${p.pageid || seqCounter++}-${Date.now()}`,
+          title: cleanTitle || originPage?.title || clean,
+          imageUrl: String(ii.url),
+          thumbnailUrl: String(ii.thumburl || ii.url),
+          sourceTitle: originPage?.title || `Wikipedia (${wl.toUpperCase()})`,
+          sourceUrl: originPage?.url && isSafeExternalUrl(originPage.url) ? originPage.url : `https://${wl}.wikipedia.org/`,
+          domain: `${wl}.wikipedia.org`,
+          width: typeof ii.width === 'number' ? ii.width : undefined,
+          height: typeof ii.height === 'number' ? ii.height : undefined,
+        });
+      }
+    } catch {
+      // ignore timeout/network failure
+    }
+  };
+
+  const fetchScrapedWebImages = async (searchTerm: string, seedPages: { url: string; title: string }[]) => {
+    try {
+      const targetPages: { url: string; title: string }[] = [...seedPages];
+      if (targetPages.length < 6) {
+        const bingItems = await fetchBingRssItems(searchTerm, (pageNum - 1) * 10 + 1, lang);
+        for (const b of bingItems) {
+          if (!targetPages.some((p) => p.url === b.url)) {
+            targetPages.push({ url: b.url, title: b.title });
+          }
+          if (targetPages.length >= 8) break;
+        }
+      }
+
+      const scraped = await Promise.all(
+        targetPages.slice(0, 7).map(async (pg) => {
+          const details = await fetchPageDetailsAndFigures(pg.url, 5);
+          return { pg, imageUrls: details.imageUrls };
+        })
+      );
+
+      for (const entry of scraped) {
+        for (const img of entry.imageUrls.slice(0, 4)) {
+          if (results.length >= maxCount) break;
+          const dom = extractDomain(entry.pg.url);
+          addImage({
+            id: `pic-web-${seqCounter++}-${Date.now()}`,
+            title: img.alt && img.alt !== '記事アイキャッチ・図版' && img.alt !== 'Web資料内の図版'
+              ? img.alt
+              : entry.pg.title || searchTerm,
+            imageUrl: img.imageUrl,
+            thumbnailUrl: img.imageUrl,
+            sourceTitle: entry.pg.title || dom,
+            sourceUrl: entry.pg.url,
+            domain: dom,
+          });
+        }
+      }
+    } catch {
+      // ignore web image scrape errors
+    }
+  };
+
+  const cleanEng = String(options?.englishQuery || '').trim();
+  const hasDistinctEng = Boolean(cleanEng && cleanEng.toLowerCase() !== clean.toLowerCase());
+
   const tasks: Promise<void>[] = [
+    fetchOpenverseBatch(clean),
     fetchWikipediaPageImages(clean, wikiLang),
+    fetchWikipediaEmbeddedImages(clean, wikiLang),
     fetchCommonsBatch(clean),
+    fetchScrapedWebImages(clean, options?.candidatePages || []),
   ];
-  if (wikiLang !== 'en') {
+
+  if (wikiLang !== 'en' && !hasDistinctEng) {
     tasks.push(fetchWikipediaPageImages(clean, 'en'));
   }
 
-  await Promise.all(tasks);
+  if (hasDistinctEng) {
+    tasks.push(
+      fetchOpenverseBatch(cleanEng),
+      fetchCommonsBatch(cleanEng),
+      fetchWikipediaPageImages(cleanEng, 'en'),
+      fetchWikipediaEmbeddedImages(cleanEng, 'en')
+    );
+  }
 
-  if (results.length < Math.min(4, maxCount)) {
+  await Promise.allSettled(tasks);
+
+  if (results.length < Math.min(8, maxCount)) {
     const compact = extractCompactKeywords(clean);
     if (compact && compact.toLowerCase() !== clean.toLowerCase()) {
-      await Promise.all([
+      await Promise.allSettled([
+        fetchOpenverseBatch(compact),
         fetchCommonsBatch(compact),
+        fetchWikipediaPageImages(compact, wikiLang),
         fetchWikipediaPageImages(compact, 'en'),
       ]);
     }

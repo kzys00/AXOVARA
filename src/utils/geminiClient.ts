@@ -298,12 +298,19 @@ export async function searchPictures(
 export async function fetchPictureTab(
   baseQuery: string,
   addedKeyword: string,
-  targetLanguage: SupportedLanguageCode = 'ja'
+  targetLanguage: SupportedLanguageCode = 'ja',
+  options?: { page?: number; excludeUrls?: string[] }
 ): Promise<PictureTabGroup> {
   const response = await fetch('/api/pictures/tab', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ baseQuery, addedKeyword, targetLanguage }),
+    body: JSON.stringify({
+      baseQuery,
+      addedKeyword,
+      targetLanguage,
+      page: options?.page ?? 1,
+      excludeUrls: options?.excludeUrls ?? [],
+    }),
   });
   const data = await parseJsonApiResponse<{ tab: PictureTabGroup }>(
     response,
@@ -329,12 +336,18 @@ export async function lookupWords(
 export async function searchSites(
   query: string,
   targetLanguage: SupportedLanguageCode = 'ja',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { page?: number; excludeUrls?: string[] }
 ): Promise<SitesSearchResult> {
   const response = await fetch('/api/sites', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, targetLanguage }),
+    body: JSON.stringify({
+      query,
+      targetLanguage,
+      page: options?.page ?? 1,
+      excludeUrls: options?.excludeUrls ?? [],
+    }),
     signal,
   });
   return parseJsonApiResponse<SitesSearchResult>(response, 'サイト検索に失敗しました。');

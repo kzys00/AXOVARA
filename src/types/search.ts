@@ -48,6 +48,8 @@ export interface PictureTabGroup {
   addedKeyword: string;
   query: string;
   images: PictureItem[];
+  page?: number;
+  hasMore?: boolean;
 }
 
 export interface PicturesSearchResult {
@@ -97,6 +99,8 @@ export interface SiteSearchItem {
 export interface SitesSearchResult {
   query: string;
   items: SiteSearchItem[];
+  page?: number;
+  hasMore?: boolean;
   totalNote?: string;
 }
 
