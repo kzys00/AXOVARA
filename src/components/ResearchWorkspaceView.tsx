@@ -23,6 +23,7 @@ import {
   downloadPdfFromDocument,
 } from '../utils/exportUtils';
 import { getUiText } from '../utils/i18n';
+import { APP_MODE_CONFIG } from '../utils/modeConfig';
 import {
   ArrowLeft,
   BookOpen,
@@ -91,9 +92,9 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: '参照資料',
     pdfSummaryHeading: '要約',
     pdfGlossaryHeading: '用語の説明',
-    wordFetchError: '用語の[WORDS]取得に失敗しました。',
+    wordFetchError: '用語の WORDS 取得に失敗しました。',
     loadingWordPrefix: '「',
-    loadingWordSuffix: '」の発音記号・意味・例文・引用源を [WORDS] から取得中...',
+    loadingWordSuffix: '」の発音記号・意味・例文・引用源を WORDS から取得中...',
     citationsCountSuffix: '件',
     trustLabel: '信頼評価',
     mapsPlacesLabel: 'Google Maps 参照スポット・位置情報リンク',
@@ -118,7 +119,7 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: 'Reference File',
     pdfSummaryHeading: 'Executive Summary',
     pdfGlossaryHeading: 'Glossary',
-    wordFetchError: 'Failed to load [WORDS] entry.',
+    wordFetchError: 'Failed to load WORDS entry.',
     loadingWordPrefix: 'Loading phonetics, examples & citations for "',
     loadingWordSuffix: '"...',
     citationsCountSuffix: '',
@@ -145,8 +146,8 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: '参考资料',
     pdfSummaryHeading: '内容摘要',
     pdfGlossaryHeading: '术语解释',
-    wordFetchError: '获取 [WORDS] 词条失败。',
-    loadingWordPrefix: '正在从 [WORDS] 获取“',
+    wordFetchError: '获取 WORDS 词条失败。',
+    loadingWordPrefix: '正在从 WORDS 获取“',
     loadingWordSuffix: '”的音标、释义、例句与引用...',
     citationsCountSuffix: '条',
     trustLabel: '可信度',
@@ -172,7 +173,7 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: '참고 자료',
     pdfSummaryHeading: '요약',
     pdfGlossaryHeading: '용어 설명',
-    wordFetchError: '[WORDS] 데이터를 불러오지 못했습니다.',
+    wordFetchError: 'WORDS 데이터를 불러오지 못했습니다.',
     loadingWordPrefix: '"',
     loadingWordSuffix: '"의 발음기호·의미·예문·출처를 불러오는 중...',
     citationsCountSuffix: '건',
@@ -199,7 +200,7 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: 'Archivo adjunto',
     pdfSummaryHeading: 'Resumen ejecutivo',
     pdfGlossaryHeading: 'Glosario',
-    wordFetchError: 'Error al consultar [WORDS].',
+    wordFetchError: 'Error al consultar WORDS.',
     loadingWordPrefix: 'Cargando fonética, ejemplos y citas para "',
     loadingWordSuffix: '"...',
     citationsCountSuffix: '',
@@ -226,7 +227,7 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: 'Document joint',
     pdfSummaryHeading: 'Synthèse',
     pdfGlossaryHeading: 'Glossaire',
-    wordFetchError: 'Échec de chargement [WORDS].',
+    wordFetchError: 'Échec de chargement WORDS.',
     loadingWordPrefix: 'Chargement phonétique et citations pour « ',
     loadingWordSuffix: ' »...',
     citationsCountSuffix: '',
@@ -253,7 +254,7 @@ const WORKSPACE_LOCAL: Record<
     attachedRefLabel: 'Referenzdatei',
     pdfSummaryHeading: 'Zusammenfassung',
     pdfGlossaryHeading: 'Glossar',
-    wordFetchError: '[WORDS]-Abfrage fehlgeschlagen.',
+    wordFetchError: 'WORDS-Abfrage fehlgeschlagen.',
     loadingWordPrefix: 'Lautschrift & Quellen werden geladen für „',
     loadingWordSuffix: '“...',
     citationsCountSuffix: '',
@@ -286,10 +287,10 @@ const FallbackDiagramVisual: React.FC<{
   };
 }> = ({ caption, diagramType = 'architecture', labels }) => {
   return (
-    <div className="w-full h-44 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center p-4">
+    <div className="w-full h-44 bg-[#f6f8ff] dark:bg-[#080d1f] border-b border-indigo-200/70 dark:border-indigo-900/60 flex flex-col items-center justify-center p-4">
       <svg
         viewBox="0 0 360 120"
-        className="w-full max-w-[320px] h-28 text-cyan-600 dark:text-cyan-400"
+        className="w-full max-w-[320px] h-28 text-indigo-600 dark:text-indigo-400"
         aria-label={caption}
       >
         <rect
@@ -298,7 +299,7 @@ const FallbackDiagramVisual: React.FC<{
           width="88"
           height="44"
           rx="8"
-          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
+          className="fill-white dark:fill-[#0d142b] stroke-indigo-300/80 dark:stroke-indigo-800"
           strokeWidth="1.5"
         />
         <rect
@@ -307,7 +308,7 @@ const FallbackDiagramVisual: React.FC<{
           width="88"
           height="76"
           rx="10"
-          className="fill-cyan-50 dark:fill-cyan-950/60 stroke-cyan-500"
+          className="fill-indigo-50 dark:fill-indigo-950/60 stroke-indigo-500"
           strokeWidth="1.75"
         />
         <rect
@@ -316,12 +317,12 @@ const FallbackDiagramVisual: React.FC<{
           width="88"
           height="44"
           rx="8"
-          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
+          className="fill-white dark:fill-[#0d142b] stroke-indigo-300/80 dark:stroke-indigo-800"
           strokeWidth="1.5"
         />
         <path
           d="M102 60 L132 60 M224 60 L254 60"
-          className="stroke-cyan-500"
+          className="stroke-indigo-500"
           strokeWidth="2"
           strokeDasharray={diagramType === 'cycle' ? '4 3' : undefined}
         />
@@ -337,7 +338,7 @@ const FallbackDiagramVisual: React.FC<{
           x="180"
           y="56"
           textAnchor="middle"
-          className="fill-cyan-800 dark:fill-cyan-200 text-[11px] font-bold"
+          className="fill-indigo-800 dark:fill-indigo-200 text-[11px] font-bold"
         >
           {labels.organize}
         </text>
@@ -378,6 +379,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
 }) => {
   const ui = getUiText(targetLanguage);
   const wsTxt = WORKSPACE_LOCAL[targetLanguage] || WORKSPACE_LOCAL.ja;
+  const modeCfg = APP_MODE_CONFIG.research;
   const workspaceRef = useRef<HTMLElement | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -602,7 +604,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
 
   return (
     <section ref={workspaceRef} className="space-y-4 relative">
-      {/* Floating Selection Toolbar: Open selected text in [PICTURES] or [WORDS] new tab */}
+      {/* Floating Selection Toolbar: Open selected text in PICTURES or WORDS new tab */}
       {selectionBar && (
         <div
           role="toolbar"
@@ -613,7 +615,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             left: `${selectionBar.left}px`,
             transform: 'translate(-50%, -100%)',
           }}
-          className="fixed z-50 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white border border-slate-700 shadow-2xl text-xs whitespace-nowrap"
+          className="fixed z-50 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 dark:bg-[#0d142b] text-white border border-indigo-700/70 shadow-2xl text-xs whitespace-nowrap"
         >
           <span className="max-w-[130px] truncate text-slate-300 font-medium px-1">
             「{selectionBar.text}」
@@ -623,11 +625,11 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => setSelectionBar(null)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold transition-colors"
-            title="選択中の言葉で [PICTURES] を別タブで開く"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-pink-600 to-rose-600 hover:from-pink-500 hover:to-rose-500 text-white font-bold font-['Outfit'] tracking-wide transition-colors"
+            title="選択中の言葉で PICTURES を別タブで開く"
           >
             <ImageIcon className="w-3.5 h-3.5" />
-            <span>[PICTURES]</span>
+            <span>PICTURES</span>
             <ExternalLink className="w-3 h-3 opacity-80" />
           </a>
           <a
@@ -635,11 +637,11 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => setSelectionBar(null)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors"
-            title="選択中の言葉で [WORDS] を別タブで開く"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold font-['Outfit'] tracking-wide transition-colors"
+            title="選択中の言葉で WORDS を別タブで開く"
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>[WORDS]</span>
+            <span>WORDS</span>
             <ExternalLink className="w-3 h-3 opacity-80" />
           </a>
           <button
@@ -653,8 +655,8 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
         </div>
       )}
 
-      {/* Top 3-Tab Switcher & Quick Actions */}
-      <div className="p-3 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+      {/* Top Switcher & Quick Actions */}
+      <div className={`p-3 sm:p-4 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-3 shadow-sm`}>
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="調査結果確認タブ">
             {tabs.map((tab) => {
@@ -666,10 +668,10 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onViewChange(tab.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'bg-cyan-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+                      ? `${modeCfg.accentBg} text-white shadow-sm`
+                      : `${modeCfg.cardMutedSurface} text-slate-700 dark:text-slate-300 border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder}`
                   }`}
                 >
                   {tab.icon}
@@ -677,7 +679,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   {tab.count !== undefined && (
                     <span
                       className={`text-[11px] font-mono tabular-nums ${
-                        active ? 'text-cyan-100' : 'text-slate-500 dark:text-slate-400'
+                        active ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
                       ({tab.count})
@@ -691,7 +693,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
           <button
             type="button"
             onClick={onBackToHome}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>{ui.tryAnotherTopic}</span>
@@ -699,14 +701,14 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
         </div>
 
         {/* Save & Download Strip */}
-        <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-slate-100 dark:border-slate-800 text-xs">
+        <div className={`flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t ${modeCfg.cardBorder} text-xs`}>
           <div className="text-slate-500 dark:text-slate-400 flex items-center flex-wrap gap-2">
             <span>
               {ui.expertiseLabel}:{' '}
               <strong className="text-slate-800 dark:text-slate-200">{localizedLevel}</strong>
             </span>
             <span>·</span>
-            <span className="text-cyan-700 dark:text-cyan-400">{ui.selectionTip}</span>
+            <span className={modeCfg.accentText}>{ui.selectionTip}</span>
             {report.attachedFileName && (
               <>
                 <span>·</span>
@@ -722,7 +724,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
               <button
                 type="button"
                 onClick={() => onViewChange('consult')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/60 dark:hover:bg-cyan-900/60 text-cyan-800 dark:text-cyan-200 border border-cyan-300 dark:border-cyan-700 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${modeCfg.softBadgeBg} ${modeCfg.accentText} border ${modeCfg.softBadgeBorder} ${modeCfg.accentHoverBorder} text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
               >
                 <Bot className="w-3.5 h-3.5" />
                 <span>{wsTxt.consultJumpBtn}</span>
@@ -736,7 +738,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 isReportSaved
                   ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
-                  : 'bg-cyan-600 hover:bg-cyan-500 text-white'
+                  : `${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white`
               }`}
             >
               {isReportSaved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -746,7 +748,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={handleDownloadMd}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
             >
               <Download className="w-3.5 h-3.5" />
               <span>{ui.saveMarkdown}</span>
@@ -756,7 +758,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
               type="button"
               disabled={isExportingPdf}
               onClick={handleDownloadPdf}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 dark:bg-indigo-950 dark:hover:bg-indigo-900 border border-transparent dark:border-indigo-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors disabled:opacity-50 cursor-pointer"
             >
               {isExportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
               <span>{ui.savePdf}</span>
@@ -765,11 +767,11 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
         </div>
       </div>
 
-      {/* TAB 1: Report (Clean Report prose + Web figures + [WORDS] Glossary) */}
+      {/* TAB 1: Report (Clean Report prose + Web figures + WORDS Glossary) */}
       {currentView === 'report' && (
         <article className="space-y-6">
           {/* Title & Clean Summary */}
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className={`p-6 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-4 shadow-sm`}>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white leading-snug">
               {stripCitationsFromReportText(report.title)}
             </h1>
@@ -779,7 +781,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
           </div>
 
           {/* Clean Report Sections */}
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 space-y-6">
+          <div className={`p-6 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} divide-y divide-indigo-100/80 dark:divide-indigo-900/50 space-y-6 shadow-sm`}>
             {report.sections.map((sec, idx) => (
               <section key={sec.id} className={idx > 0 ? 'pt-6 space-y-2.5' : 'space-y-2.5'}>
                 <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -789,7 +791,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   {stripCitationsFromReportText(sec.body)}
                 </p>
                 {sec.keyTakeaway && (
-                  <p className="text-xs sm:text-sm text-cyan-800 dark:text-cyan-300 bg-cyan-50/70 dark:bg-cyan-950/35 px-3.5 py-2.5 rounded-xl">
+                  <p className={`text-xs sm:text-sm ${modeCfg.accentText} ${modeCfg.softBadgeBg} border ${modeCfg.softBadgeBorder} px-3.5 py-2.5 rounded-xl`}>
                     <strong>{ui.keyTakeawayLabel}</strong> {stripCitationsFromReportText(sec.keyTakeaway)}
                   </p>
                 )}
@@ -799,7 +801,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
 
           {/* Website Figures with Small Attribution Underneath */}
           {report.figures.length > 0 && (
-            <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className={`p-6 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-4 shadow-sm`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   {ui.figuresHeading}
@@ -808,7 +810,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   href={`/?mode=pictures&q=${encodeURIComponent(report.query)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:underline"
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
                   <span>{ui.seeMoreInPictures}</span>
@@ -822,7 +824,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   return (
                     <figure
                       key={fig.id}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50/50 dark:bg-slate-950/60 flex flex-col justify-between"
+                      className={`rounded-xl border ${modeCfg.cardBorder} overflow-hidden ${modeCfg.cardMutedSurface} flex flex-col justify-between`}
                     >
                       {useFallback ? (
                         <FallbackDiagramVisual
@@ -839,7 +841,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                           }}
                         />
                       ) : (
-                        <div className="w-full h-44 bg-white dark:bg-slate-950 flex items-center justify-center overflow-hidden border-b border-slate-200 dark:border-slate-800">
+                        <div className={`w-full h-44 bg-white dark:bg-[#080d1f] flex items-center justify-center overflow-hidden border-b ${modeCfg.cardBorder}`}>
                           <img
                             src={fig.imageUrl}
                             alt={fig.caption}
@@ -861,7 +863,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                             href={fig.sourceUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="hover:text-cyan-600 dark:hover:text-cyan-400 underline"
+                            className="hover:text-indigo-600 dark:hover:text-indigo-400 underline"
                           >
                             {fig.sourceTitle}
                           </a>
@@ -874,12 +876,12 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             </div>
           )}
 
-          {/* Bottom Glossary powered by [WORDS] mechanism */}
-          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          {/* Bottom Glossary powered by WORDS mechanism */}
+          <div className={`p-6 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-4 shadow-sm`}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
-                  <HelpCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <HelpCircle className="w-4 h-4 text-orange-600 dark:text-amber-400" />
                   <span>{ui.glossaryHeading}</span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -890,7 +892,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                 href={`/?mode=words&q=${encodeURIComponent(report.glossary[0]?.term || report.query)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-700 dark:text-amber-300 hover:underline"
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>{ui.openWordsNewTab}</span>
@@ -898,7 +900,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
               </a>
             </div>
 
-            {/* Quick [WORDS] lookup bar inside Glossary */}
+            {/* Quick WORDS lookup bar inside Glossary */}
             <form
               onSubmit={handleLookupCustomGlossaryWord}
               className="flex items-center gap-2"
@@ -910,13 +912,13 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   value={customWordQuery}
                   onChange={(e) => setCustomWordQuery(e.target.value)}
                   placeholder={ui.glossaryLookupPlaceholder}
-                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 focus:border-emerald-500 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+                  className={`w-full pl-9 pr-3 py-2 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} focus:border-amber-500 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none`}
                 />
               </div>
               <button
                 type="submit"
                 disabled={loadingCustomWord || !customWordQuery.trim()}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {loadingCustomWord ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}
                 <span>{ui.glossaryLookupBtn}</span>
@@ -957,15 +959,15 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                   return (
                     <div
                       key={`${g.term}-${idx}`}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 overflow-hidden"
+                      className={`rounded-xl border ${modeCfg.cardBorder} ${modeCfg.cardMutedSurface} overflow-hidden`}
                     >
                       <button
                         type="button"
                         onClick={() => handleToggleGlossaryTerm(g.term)}
-                        className="w-full p-3.5 text-left flex items-start justify-between gap-3 hover:bg-slate-100/80 dark:hover:bg-slate-900/60 transition-colors cursor-pointer"
+                        className="w-full p-3.5 text-left flex items-start justify-between gap-3 hover:bg-amber-50/50 dark:hover:bg-amber-950/20 transition-colors cursor-pointer"
                       >
                         <div className="space-y-1 min-w-0">
-                          <div className="text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                          <div className="text-xs sm:text-sm font-bold text-orange-700 dark:text-amber-300">
                             {g.term}
                           </div>
                           <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
@@ -973,17 +975,17 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-orange-700 dark:text-amber-300 shrink-0 mt-0.5">
                           <span>{isOpen ? ui.glossaryCollapse : ui.glossaryExpand}</span>
                           {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                         </div>
                       </button>
 
                       {isOpen && (
-                        <div className="p-3.5 pt-0 space-y-3 border-t border-slate-200/70 dark:border-slate-800/70 bg-white/70 dark:bg-slate-950/40">
+                        <div className={`p-3.5 pt-0 space-y-3 border-t ${modeCfg.cardBorder} bg-white/70 dark:bg-[#080d1f]/60`}>
                           {isLoadingTerm && !wordEntries && (
                             <div className="py-4 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                              <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                              <Loader2 className="w-4 h-4 animate-spin text-orange-600 dark:text-amber-400" />
                               <span>
                                 {wsTxt.loadingWordPrefix}
                                 {g.term}
@@ -1026,7 +1028,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
       {/* TAB 2: Citations */}
       {currentView === 'citations' && (
         <div className="space-y-4">
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
+          <div className={`p-4 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} flex items-center justify-between flex-wrap gap-2 shadow-sm`}>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 {ui.citationsHeading} ({report.citations.length}
@@ -1039,8 +1041,8 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
           </div>
 
           {report.mapPlaces && report.mapPlaces.length > 0 && (
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-bold text-cyan-800 dark:text-cyan-300">
+            <div className={`p-4 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-2.5 shadow-sm`}>
+              <div className={`flex items-center gap-2 text-xs font-bold ${modeCfg.accentText}`}>
                 <MapPin className="w-4 h-4" />
                 <span>{wsTxt.mapsPlacesLabel}</span>
               </div>
@@ -1048,13 +1050,13 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                 {report.mapPlaces.map((mp, idx) => (
                   <div
                     key={idx}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs space-y-1"
+                    className={`p-3 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} text-xs space-y-1`}
                   >
                     <a
                       href={mp.uri}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-bold text-slate-900 dark:text-slate-100 hover:text-cyan-600 dark:hover:text-cyan-400 inline-flex items-center gap-1.5"
+                      className="font-bold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 inline-flex items-center gap-1.5"
                     >
                       <span>{mp.title}</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -1076,14 +1078,14 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
             {report.citations.map((cit, idx) => (
               <article
                 key={cit.id}
-                className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5"
+                className={`p-5 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-2.5 shadow-sm`}
               >
                 <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-500 dark:text-slate-400">
                   <div className="flex items-center gap-2">
                     <span className="font-mono font-bold text-slate-700 dark:text-slate-300 tabular-nums">
                       [{idx + 1}]
                     </span>
-                    <span className="font-semibold text-cyan-700 dark:text-cyan-400">
+                    <span className={`font-semibold ${modeCfg.accentText}`}>
                       {wsTxt.categories[cit.sourceCategory] || cit.domain}
                     </span>
                     <span>·</span>
@@ -1102,7 +1104,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                       href={cit.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="hover:text-cyan-600 dark:hover:text-cyan-400 hover:underline inline-flex items-center gap-1.5"
+                      className="hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline inline-flex items-center gap-1.5"
                     >
                       <span>{cit.title}</span>
                       <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
@@ -1112,16 +1114,16 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
                     href={cit.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="block text-xs font-mono text-cyan-700 dark:text-cyan-400 hover:underline break-all"
+                    className={`block text-xs font-mono ${modeCfg.accentText} hover:underline break-all`}
                   >
                     {cit.url}
                   </a>
                 </div>
 
                 {/* Verbatim Excerpt */}
-                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className={`p-3.5 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} space-y-1`}>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    <Quote className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                    <Quote className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>{ui.citationExcerptLabel}</span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">

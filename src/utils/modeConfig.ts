@@ -2,32 +2,46 @@ import type { AppMode, SupportedLanguageCode } from '../types/search';
 
 export interface ModeThemeTokens {
   id: AppMode;
-  bracketText: '[RESEARCH]' | '[PICTURES]' | '[WORDS]' | '[SITES]';
+  bracketText: 'RESEARCH' | 'PICTURES' | 'WORDS' | 'SITES';
   title: Record<SupportedLanguageCode, string>;
   subtitle: Record<SupportedLanguageCode, string>;
   helperNote: Record<SupportedLanguageCode, string>;
   placeholder: Record<SupportedLanguageCode, string>;
   actionLabel: Record<SupportedLanguageCode, string>;
   sampleQueries: Record<SupportedLanguageCode, string[]>;
-  // Subtle surface & accent tokens for clean animated mode switching
+  // Opaque light & dark base canvas + atmospheric wash + matching structural accents
   pageBgLight: string;
   pageBgDark: string;
+  ambientGlowLight: string;
+  ambientGlowDark: string;
+  headerBgLight: string;
+  headerBgDark: string;
+  footerBgLight: string;
+  footerBgDark: string;
+  cardSurface: string;
+  cardMutedSurface: string;
+  cardBorder: string;
   headerAccentLine: string;
   bracketColor: string;
   accentText: string;
   accentBg: string;
   accentBgHover: string;
   accentBorder: string;
+  accentHoverBorder: string;
   focusBorder: string;
+  ringAccent: string;
   softBadgeBg: string;
+  softBadgeBorder: string;
+  canvasIconBox: string;
 }
 
 export const APP_MODE_ORDER: AppMode[] = ['research', 'pictures', 'words', 'sites'];
 
 export const APP_MODE_CONFIG: Record<AppMode, ModeThemeTokens> = {
+  // RESEARCH: 青・紫 (Light: 青っぽい白 / Dark: 青っぽい黒)
   research: {
     id: 'research',
-    bracketText: '[RESEARCH]',
+    bracketText: 'RESEARCH',
     title: {
       ja: '深掘りリサーチ＆レポート生成',
       en: 'Guided Research & Reports',
@@ -110,20 +124,37 @@ export const APP_MODE_CONFIG: Record<AppMode, ModeThemeTokens> = {
         'Sichere Regeln für generative KI im Beruf',
       ],
     },
-    pageBgLight: 'bg-slate-50',
-    pageBgDark: 'bg-slate-950',
-    headerAccentLine: 'via-cyan-500/45',
-    bracketColor: 'text-cyan-700 dark:text-cyan-400',
-    accentText: 'text-cyan-700 dark:text-cyan-400',
-    accentBg: 'bg-cyan-600',
-    accentBgHover: 'hover:bg-cyan-500',
-    accentBorder: 'border-cyan-500',
-    focusBorder: 'focus-within:border-cyan-500',
-    softBadgeBg: 'bg-cyan-50 dark:bg-cyan-950/60',
+    pageBgLight: 'bg-[#eef3ff]',
+    pageBgDark: 'bg-[#060a18]',
+    ambientGlowLight:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.12),_rgba(59,130,246,0.06)_45%,_transparent_75%)]',
+    ambientGlowDark:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(99,102,241,0.22),_rgba(37,99,235,0.10)_45%,_transparent_75%)]',
+    headerBgLight: 'bg-[#f4f7ff]/90',
+    headerBgDark: 'bg-[#080e23]/90',
+    footerBgLight: 'bg-[#f4f7ff]/85',
+    footerBgDark: 'bg-[#070c1e]/85',
+    cardSurface: 'bg-white/95 dark:bg-[#0d142b]/92',
+    cardMutedSurface: 'bg-[#f6f8ff]/90 dark:bg-[#080d1f]/80',
+    cardBorder: 'border-indigo-200/80 dark:border-indigo-900/60',
+    headerAccentLine: 'via-indigo-500/60',
+    bracketColor: 'text-indigo-700 dark:text-indigo-300',
+    accentText: 'text-indigo-700 dark:text-indigo-300',
+    accentBg: 'bg-gradient-to-r from-blue-600 to-indigo-600',
+    accentBgHover: 'hover:from-blue-500 hover:to-indigo-500',
+    accentBorder: 'border-indigo-500',
+    accentHoverBorder: 'hover:border-indigo-400 dark:hover:border-indigo-500',
+    focusBorder: 'focus-within:border-indigo-500',
+    ringAccent: 'ring-indigo-500/20',
+    softBadgeBg: 'bg-indigo-50 dark:bg-indigo-950/60',
+    softBadgeBorder: 'border-indigo-300 dark:border-indigo-800',
+    canvasIconBox: 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800',
   },
+
+  // PICTURES: 桃・赤 (Light: ほんのり桃色っぽい白 / Dark: 赤黒っぽいベース)
   pictures: {
     id: 'pictures',
-    bracketText: '[PICTURES]',
+    bracketText: 'PICTURES',
     title: {
       ja: 'キーワード拡張ビジュアル探索',
       en: 'Visual Keyword Explorer',
@@ -178,20 +209,37 @@ export const APP_MODE_CONFIG: Record<AppMode, ModeThemeTokens> = {
       fr: ['Mont Fuji', 'Système solaire', 'Jardin japonais'],
       de: ['Berg Fuji', 'Sonnensystem', 'Japanischer Garten'],
     },
-    pageBgLight: 'bg-indigo-50/35',
-    pageBgDark: 'bg-[#090d1a]',
-    headerAccentLine: 'via-indigo-500/45',
-    bracketColor: 'text-indigo-700 dark:text-indigo-400',
-    accentText: 'text-indigo-700 dark:text-indigo-400',
-    accentBg: 'bg-indigo-600',
-    accentBgHover: 'hover:bg-indigo-500',
-    accentBorder: 'border-indigo-500',
-    focusBorder: 'focus-within:border-indigo-500',
-    softBadgeBg: 'bg-indigo-50 dark:bg-indigo-950/60',
+    pageBgLight: 'bg-[#fff2f5]',
+    pageBgDark: 'bg-[#18070d]',
+    ambientGlowLight:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(244,63,94,0.13),_rgba(236,72,153,0.06)_45%,_transparent_75%)]',
+    ambientGlowDark:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(244,63,94,0.22),_rgba(225,29,72,0.10)_45%,_transparent_75%)]',
+    headerBgLight: 'bg-[#fff6f8]/90',
+    headerBgDark: 'bg-[#210912]/90',
+    footerBgLight: 'bg-[#fff6f8]/85',
+    footerBgDark: 'bg-[#1b080f]/85',
+    cardSurface: 'bg-white/95 dark:bg-[#240c15]/92',
+    cardMutedSurface: 'bg-[#fff7f9]/90 dark:bg-[#19070e]/80',
+    cardBorder: 'border-rose-200/80 dark:border-rose-900/60',
+    headerAccentLine: 'via-rose-500/60',
+    bracketColor: 'text-rose-700 dark:text-rose-300',
+    accentText: 'text-rose-700 dark:text-rose-300',
+    accentBg: 'bg-gradient-to-r from-pink-600 to-rose-600',
+    accentBgHover: 'hover:from-pink-500 hover:to-rose-500',
+    accentBorder: 'border-rose-500',
+    accentHoverBorder: 'hover:border-rose-400 dark:hover:border-rose-500',
+    focusBorder: 'focus-within:border-rose-500',
+    ringAccent: 'ring-rose-500/20',
+    softBadgeBg: 'bg-rose-50 dark:bg-rose-950/60',
+    softBadgeBorder: 'border-rose-300 dark:border-rose-800',
+    canvasIconBox: 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800',
   },
+
+  // WORDS: 橙・黄 (Light: 温かみのあるクリーム・橙白 / Dark: 深いアンバー・黒)
   words: {
     id: 'words',
-    bracketText: '[WORDS]',
+    bracketText: 'WORDS',
     title: {
       ja: '単語・専門用語ディクショナリー',
       en: 'Word & Term Dictionary',
@@ -246,20 +294,37 @@ export const APP_MODE_CONFIG: Record<AppMode, ModeThemeTokens> = {
       fr: ['ephemeral', 'resilience', 'serendipity'],
       de: ['ephemeral', 'resilience', 'serendipity'],
     },
-    pageBgLight: 'bg-emerald-50/35',
-    pageBgDark: 'bg-[#061311]',
-    headerAccentLine: 'via-emerald-500/45',
-    bracketColor: 'text-emerald-700 dark:text-emerald-400',
-    accentText: 'text-emerald-700 dark:text-emerald-400',
-    accentBg: 'bg-emerald-600',
-    accentBgHover: 'hover:bg-emerald-500',
-    accentBorder: 'border-emerald-500',
-    focusBorder: 'focus-within:border-emerald-500',
-    softBadgeBg: 'bg-emerald-50 dark:bg-emerald-950/60',
+    pageBgLight: 'bg-[#fff8eb]',
+    pageBgDark: 'bg-[#170f05]',
+    ambientGlowLight:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.14),_rgba(249,115,22,0.07)_45%,_transparent_75%)]',
+    ambientGlowDark:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.20),_rgba(234,88,12,0.10)_45%,_transparent_75%)]',
+    headerBgLight: 'bg-[#fffaf0]/90',
+    headerBgDark: 'bg-[#201407]/90',
+    footerBgLight: 'bg-[#fffaf0]/85',
+    footerBgDark: 'bg-[#1b1106]/85',
+    cardSurface: 'bg-white/95 dark:bg-[#231708]/92',
+    cardMutedSurface: 'bg-[#fffbf2]/90 dark:bg-[#191005]/80',
+    cardBorder: 'border-amber-200/80 dark:border-amber-900/60',
+    headerAccentLine: 'via-amber-500/60',
+    bracketColor: 'text-orange-700 dark:text-amber-300',
+    accentText: 'text-orange-700 dark:text-amber-300',
+    accentBg: 'bg-gradient-to-r from-orange-600 to-amber-600',
+    accentBgHover: 'hover:from-orange-500 hover:to-amber-500',
+    accentBorder: 'border-amber-500',
+    accentHoverBorder: 'hover:border-amber-400 dark:hover:border-amber-500',
+    focusBorder: 'focus-within:border-amber-500',
+    ringAccent: 'ring-amber-500/20',
+    softBadgeBg: 'bg-amber-50 dark:bg-amber-950/60',
+    softBadgeBorder: 'border-amber-300 dark:border-amber-800',
+    canvasIconBox: 'bg-amber-100 dark:bg-amber-950 text-orange-700 dark:text-amber-300 border-amber-300 dark:border-amber-800',
   },
+
+  // SITES: 緑・ターコイズ (Light: ミント・ターコイズ白 / Dark: 深緑・ティール黒)
   sites: {
     id: 'sites',
-    bracketText: '[SITES]',
+    bracketText: 'SITES',
     title: {
       ja: 'クラシック Web サイト検索',
       en: 'Classic Web Site Search',
@@ -342,16 +407,31 @@ export const APP_MODE_CONFIG: Record<AppMode, ModeThemeTokens> = {
         'Web-Performance Leitfaden',
       ],
     },
-    pageBgLight: 'bg-sky-50/40',
-    pageBgDark: 'bg-[#08101c]',
-    headerAccentLine: 'via-blue-500/45',
-    bracketColor: 'text-blue-700 dark:text-blue-400',
-    accentText: 'text-blue-700 dark:text-blue-400',
-    accentBg: 'bg-blue-600',
-    accentBgHover: 'hover:bg-blue-500',
-    accentBorder: 'border-blue-500',
-    focusBorder: 'focus-within:border-blue-500',
-    softBadgeBg: 'bg-blue-50 dark:bg-blue-950/60',
+    pageBgLight: 'bg-[#effcf8]',
+    pageBgDark: 'bg-[#051614]',
+    ambientGlowLight:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(20,184,166,0.13),_rgba(16,185,129,0.07)_45%,_transparent_75%)]',
+    ambientGlowDark:
+      'bg-[radial-gradient(ellipse_at_top,_rgba(20,184,166,0.22),_rgba(16,185,129,0.10)_45%,_transparent_75%)]',
+    headerBgLight: 'bg-[#f4fdf9]/90',
+    headerBgDark: 'bg-[#071f1c]/90',
+    footerBgLight: 'bg-[#f4fdf9]/85',
+    footerBgDark: 'bg-[#061916]/85',
+    cardSurface: 'bg-white/95 dark:bg-[#08221e]/92',
+    cardMutedSurface: 'bg-[#f3fcf9]/90 dark:bg-[#051815]/80',
+    cardBorder: 'border-teal-200/80 dark:border-teal-900/60',
+    headerAccentLine: 'via-teal-500/60',
+    bracketColor: 'text-teal-700 dark:text-teal-300',
+    accentText: 'text-teal-700 dark:text-teal-300',
+    accentBg: 'bg-gradient-to-r from-emerald-600 to-teal-600',
+    accentBgHover: 'hover:from-emerald-500 hover:to-teal-500',
+    accentBorder: 'border-teal-500',
+    accentHoverBorder: 'hover:border-teal-400 dark:hover:border-teal-500',
+    focusBorder: 'focus-within:border-teal-500',
+    ringAccent: 'ring-teal-500/20',
+    softBadgeBg: 'bg-teal-50 dark:bg-teal-950/60',
+    softBadgeBorder: 'border-teal-300 dark:border-teal-800',
+    canvasIconBox: 'bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border-teal-300 dark:border-teal-800',
   },
 };
 

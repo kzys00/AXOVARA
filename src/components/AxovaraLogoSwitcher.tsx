@@ -27,7 +27,7 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
   const isHero = variant === 'hero';
 
   return (
-    <div className="inline-flex flex-col items-center gap-2">
+    <div className="inline-flex flex-col items-center gap-2.5">
       <div
         className={`inline-flex items-center ${isHero ? 'gap-3 sm:gap-5' : 'gap-1.5 sm:gap-2'}`}
         onKeyDown={(e) => {
@@ -45,7 +45,7 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
           onClick={() => onStepMode(-1)}
           aria-label="前のメニューへ切り替え"
           title="前のメニュー (<)"
-          className={`flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center justify-center rounded-xl border ${cfg.cardBorder} ${cfg.cardSurface} text-slate-600 dark:text-slate-300 ${cfg.accentHoverBorder} hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0 ${
             isHero ? 'w-10 h-10 sm:w-11 sm:h-11 shadow-sm' : 'w-8 h-8'
           }`}
         >
@@ -63,7 +63,7 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
             initial={{ rotate: direction * -14, scale: 0.92 }}
             animate={{ rotate: 0, scale: 1 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-            className={`rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1 flex items-center justify-center transition-colors ${
+            className={`rounded-xl ${cfg.cardSurface} border ${cfg.cardBorder} p-1 flex items-center justify-center transition-colors ${
               isHero ? 'w-14 h-14 shadow-sm' : 'w-9 h-9'
             }`}
           >
@@ -90,8 +90,8 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
               )}
             </div>
 
-            {/* Animated [MODE] directly beneath AXOVARA */}
-            <div className={`relative overflow-hidden ${isHero ? 'h-6 min-w-[140px] mt-1' : 'h-4 min-w-[98px] mt-0.5'}`}>
+            {/* Animated MODE name directly beneath AXOVARA in matching Outfit display font (without brackets) */}
+            <div className={`relative overflow-hidden ${isHero ? 'h-6 min-w-[140px] mt-1' : 'h-4 min-w-[96px] mt-0.5'}`}>
               <AnimatePresence mode="wait" initial={false} custom={direction}>
                 <motion.span
                   key={mode}
@@ -100,7 +100,7 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
                   animate={{ x: 0, opacity: 1, scale: 1 }}
                   exit={{ x: direction * -22, opacity: 0, scale: 0.96 }}
                   transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className={`block font-mono font-extrabold tracking-[0.2em] whitespace-nowrap ${cfg.bracketColor} ${
+                  className={`block font-['Outfit'] font-extrabold tracking-[0.22em] whitespace-nowrap ${cfg.bracketColor} ${
                     isHero ? 'text-xs sm:text-sm' : 'text-[10px]'
                   }`}
                 >
@@ -116,7 +116,7 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
           onClick={() => onStepMode(1)}
           aria-label="次のメニューへ切り替え"
           title="次のメニュー (>)"
-          className={`flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0 ${
+          className={`flex items-center justify-center rounded-xl border ${cfg.cardBorder} ${cfg.cardSurface} text-slate-600 dark:text-slate-300 ${cfg.accentHoverBorder} hover:scale-105 active:scale-95 transition-all cursor-pointer shrink-0 ${
             isHero ? 'w-10 h-10 sm:w-11 sm:h-11 shadow-sm' : 'w-8 h-8'
           }`}
         >
@@ -126,7 +126,11 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
 
       {/* Subtle clickable mode indicator row on Hero */}
       {isHero && onSelectMode && (
-        <div className="flex items-center justify-center gap-1.5 flex-wrap" role="tablist" aria-label="Axovara メニューモード">
+        <div
+          className="flex items-center justify-center gap-1.5 flex-wrap"
+          role="tablist"
+          aria-label="Axovara メニューモード"
+        >
           {APP_MODE_ORDER.map((m) => {
             const mCfg = APP_MODE_CONFIG[m];
             const active = m === mode;
@@ -137,10 +141,10 @@ export const AxovaraLogoSwitcher: React.FC<AxovaraLogoSwitcherProps> = ({
                 role="tab"
                 aria-selected={active}
                 onClick={() => onSelectMode(m)}
-                className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold tracking-wider transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3 py-1 rounded-lg font-['Outfit'] text-[11px] font-bold tracking-[0.14em] transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? `${mCfg.accentBg} text-white shadow-sm`
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800/60'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-black/5 dark:hover:bg-white/10'
                 }`}
               >
                 {mCfg.bracketText}

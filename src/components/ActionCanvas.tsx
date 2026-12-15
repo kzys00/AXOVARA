@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AppMode,
   CanvasItem,
   ResearchReport,
   SearchResultCard,
@@ -14,6 +15,7 @@ import {
   downloadPdfFromDocument,
 } from '../utils/exportUtils';
 import { getUiText } from '../utils/i18n';
+import { APP_MODE_CONFIG } from '../utils/modeConfig';
 import { synthesizeCanvasReport } from '../utils/geminiClient';
 import {
   BookOpen,
@@ -38,6 +40,7 @@ export type DroppedCanvasPayload = SearchResultCard & {
 };
 
 interface ActionCanvasProps {
+  appMode?: AppMode;
   items: CanvasItem[];
   targetLanguage: SupportedLanguageCode;
   onRemoveItem: (id: string) => void;
@@ -48,6 +51,7 @@ interface ActionCanvasProps {
 }
 
 export const ActionCanvas: React.FC<ActionCanvasProps> = ({
+  appMode = 'research',
   items,
   targetLanguage,
   onRemoveItem,
@@ -57,6 +61,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
   isSearchActive = false,
 }) => {
   const ui = getUiText(targetLanguage);
+  const modeCfg = APP_MODE_CONFIG[appMode];
   const [isDragOver, setIsDragOver] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
@@ -190,26 +195,26 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`rounded-2xl border transition-all duration-200 flex flex-col bg-white/95 dark:bg-slate-900/90 backdrop-blur-md shadow-xl dark:shadow-2xl overflow-hidden ${
+      className={`rounded-2xl border transition-all duration-300 flex flex-col ${modeCfg.cardSurface} backdrop-blur-md shadow-xl dark:shadow-2xl overflow-hidden ${
         isSearchActive
           ? 'h-[calc(100vh-10rem)] max-h-[calc(100vh-10rem)]'
           : 'h-[calc(100vh-6.75rem)] max-h-[calc(100vh-6.75rem)]'
       } ${
         isDragOver
-          ? 'border-cyan-500 ring-4 ring-cyan-500/20 bg-cyan-50/50 dark:bg-slate-900/95'
-          : 'border-slate-200 dark:border-slate-800'
+          ? `${modeCfg.accentBorder} ring-4 ${modeCfg.ringAccent}`
+          : modeCfg.cardBorder
       }`}
     >
       {/* Top Bar */}
-      <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0 bg-slate-50/80 dark:bg-slate-950/40">
+      <div className={`p-4 border-b ${modeCfg.cardBorder} flex items-center justify-between shrink-0 ${modeCfg.cardMutedSurface}`}>
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-cyan-100 dark:bg-cyan-950 text-cyan-700 dark:text-cyan-400 border border-cyan-300 dark:border-cyan-800">
+          <div className={`p-1.5 rounded-lg border ${modeCfg.canvasIconBox}`}>
             <ClipboardCheck className="w-4 h-4" />
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 font-['Outfit']">
               <span>{ui.canvasTitle}</span>
-              <span className="text-xs font-mono text-cyan-700 dark:text-cyan-400 tabular-nums">
+              <span className={`text-xs font-mono ${modeCfg.accentText} tabular-nums`}>
                 ({items.length})
               </span>
             </h2>
@@ -223,7 +228,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
           <button
             type="button"
             onClick={onClearCanvas}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
             title={ui.clearAll}
           >
             <Trash2 className="w-4 h-4" />
@@ -234,10 +239,10 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
       {/* Feedback Banner */}
       {(copyFeedback || synthesisError) && (
         <div
-          className={`mx-3 mt-2 p-2 rounded-lg text-xs flex items-center gap-2 ${
+          className={`mx-3 mt-2 p-2 rounded-lg text-xs flex items-center gap-2 border ${
             synthesisError
-              ? 'bg-rose-50 dark:bg-rose-950 border border-rose-300 text-rose-800 dark:text-rose-200'
-              : 'bg-cyan-100 dark:bg-cyan-950 border border-cyan-400 text-cyan-800 dark:text-cyan-200'
+              ? 'bg-rose-50 dark:bg-rose-950 border-rose-300 text-rose-800 dark:text-rose-200'
+              : `${modeCfg.softBadgeBg} ${modeCfg.softBadgeBorder} ${modeCfg.accentText}`
           }`}
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -248,7 +253,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
       {/* Saved Reports & Cards List */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 scrollbar-thin">
         {items.length === 0 ? (
-          <div className="h-full min-h-[180px] flex flex-col items-center justify-center p-6 text-center border-2 border-dashed border-slate-300 dark:border-slate-800/80 rounded-xl bg-slate-50/50 dark:bg-slate-950/40">
+          <div className={`h-full min-h-[180px] flex flex-col items-center justify-center p-6 text-center border-2 border-dashed ${modeCfg.cardBorder} rounded-xl ${modeCfg.cardMutedSurface}`}>
             <Pin className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2 rotate-45" />
             <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
               {ui.canvasEmptyTitle}
@@ -265,14 +270,14 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
             return (
               <div
                 key={item.id}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 hover:border-cyan-400 dark:hover:border-slate-700 transition-all text-xs group relative shadow-sm space-y-1.5"
+                className={`p-3 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} transition-all text-xs group relative shadow-sm space-y-1.5`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     {isReport ? (
-                      <BookOpen className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                      <BookOpen className={`w-3.5 h-3.5 ${modeCfg.accentText} shrink-0`} />
                     ) : isImage ? (
-                      <ImageIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <ImageIcon className={`w-3.5 h-3.5 ${modeCfg.accentText} shrink-0`} />
                     ) : null}
                     <span className="font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
                       {idx + 1}. {item.title}
@@ -289,7 +294,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                 </div>
 
                 {isImage && thumb && (
-                  <div className="w-full h-28 rounded-lg overflow-hidden bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className={`w-full h-28 rounded-lg overflow-hidden bg-slate-200/70 dark:bg-black/30 border ${modeCfg.cardBorder}`}>
                     <img
                       src={thumb}
                       alt={item.title}
@@ -312,7 +317,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenSavedReport(item.savedReport!)}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-700 dark:text-cyan-400 hover:underline cursor-pointer"
+                      className={`inline-flex items-center gap-1 text-[11px] font-bold ${modeCfg.accentText} hover:underline cursor-pointer`}
                     >
                       <BookOpen className="w-3 h-3" />
                       <span>{ui.canvasViewReport}</span>
@@ -322,7 +327,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] text-cyan-700 dark:text-cyan-400 hover:underline"
+                      className={`inline-flex items-center gap-1 text-[11px] ${modeCfg.accentText} hover:underline`}
                     >
                       <ExternalLink className="w-3 h-3" />
                       <span>{ui.canvasOpenOrigin}</span>
@@ -338,12 +343,12 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
       </div>
 
       {/* Canvas Footer: Synthesize Summary Report & Export MD / PDF */}
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 space-y-2 shrink-0">
+      <div className={`p-3 border-t ${modeCfg.cardBorder} ${modeCfg.cardMutedSurface} space-y-2 shrink-0`}>
         <button
           type="button"
           disabled={items.length === 0 || isSynthesizing}
           onClick={handleSynthesizeUnifiedReport}
-          className="w-full py-2.5 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+          className={`w-full py-2.5 px-3 rounded-xl ${modeCfg.accentBg} ${modeCfg.accentBgHover} disabled:opacity-40 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer`}
         >
           {isSynthesizing ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -394,7 +399,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
           >
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />
+                <Sparkles className={`w-5 h-5 ${modeCfg.accentText}`} />
                 <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   {synthesizedReport.title}
                 </h3>
@@ -427,7 +432,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                 <button
                   type="button"
                   onClick={handleDownloadSynthesizedMd}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                  className={`px-3 py-1.5 rounded-lg ${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white text-xs font-semibold flex items-center gap-1.5`}
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Markdown</span>

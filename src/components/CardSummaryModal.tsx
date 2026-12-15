@@ -109,7 +109,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4 bg-slate-50 dark:bg-slate-950/60">
           <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-cyan-700 dark:text-cyan-400">
+            <div className="flex items-center gap-2 text-xs font-semibold text-indigo-700 dark:text-indigo-400">
               <BookOpenCheck className="w-4 h-4 shrink-0" />
               <span>知見カード根拠明記AI要約（カード本文・参照ページのみを精読）</span>
             </div>
@@ -123,7 +123,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
                   href={card.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-cyan-600 dark:text-cyan-400 hover:underline"
+                  className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline"
                 >
                   <span>元ページを開く</span>
                   <ExternalLink className="w-3 h-3" />
@@ -153,7 +153,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
                 setFetchPageBody(next);
                 runSummarize(card, next);
               }}
-              className="rounded border-slate-300 dark:border-slate-700 text-cyan-600 focus:ring-cyan-500"
+              className="rounded border-slate-300 dark:border-slate-700 text-indigo-600 focus:ring-indigo-500"
             />
             <span>リンク先のWebページ本文も読み込んで根拠に含める</span>
           </label>
@@ -172,7 +172,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
               type="button"
               onClick={() => onAddToCanvas(card)}
               disabled={inCanvas}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:bg-emerald-600 text-white font-semibold transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-emerald-600 text-white font-semibold transition-colors"
             >
               {inCanvas ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
               <span>{inCanvas ? 'キャンバス済' : 'キャンバスへ追加'}</span>
@@ -184,7 +184,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5">
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-300">
-              <Loader2 className="w-8 h-8 animate-spin text-cyan-600 dark:text-cyan-400" />
+              <Loader2 className="w-8 h-8 animate-spin text-indigo-600 dark:text-indigo-400" />
               <p className="text-sm font-medium">知見カードの本文を精読し、引用箇所を照合中...</p>
             </div>
           ) : error ? (
@@ -199,8 +199,8 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Easy Summary + Cited Evidence Points */}
               <div className="lg:col-span-7 space-y-4">
-                <div className="p-4 rounded-xl bg-cyan-50/70 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/70 space-y-2">
-                  <div className="text-xs font-bold text-cyan-800 dark:text-cyan-300 flex items-center justify-between">
+                <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/70 space-y-2">
+                  <div className="text-xs font-bold text-indigo-800 dark:text-indigo-300 flex items-center justify-between">
                     <span>わかりやすい要約（資料内容のみに基づく）</span>
                     {summaryData.pageContentFetched && (
                       <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -215,7 +215,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                    <FileSearch className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                    <FileSearch className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>要点と参照元箇所（クリックすると右側の該当本文をハイライト）</span>
                   </div>
 
@@ -229,7 +229,7 @@ export const CardSummaryModal: React.FC<CardSummaryModalProps> = ({
                         className={`w-full text-left p-3.5 rounded-xl border transition-all space-y-2 ${
                           active
                             ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-400 dark:border-amber-600 shadow-sm'
-                            : 'bg-white dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 hover:border-cyan-400'
+                            : 'bg-white dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">

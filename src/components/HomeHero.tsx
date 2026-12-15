@@ -669,7 +669,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
           />
 
           <div
-            className={`rounded-2xl bg-white dark:bg-slate-900 border-2 border-slate-300 dark:border-slate-700 ${modeCfg.focusBorder} shadow-lg shadow-slate-200/60 dark:shadow-slate-950/40 transition-colors overflow-hidden`}
+            className={`rounded-2xl ${modeCfg.cardSurface} border-2 ${modeCfg.cardBorder} ${modeCfg.focusBorder} shadow-lg shadow-slate-900/5 dark:shadow-black/35 transition-colors duration-300 overflow-hidden`}
           >
             <div className="relative flex items-center">
               {/* Left-side File Upload Button */}
@@ -679,7 +679,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                 onClick={() => fileInputRef.current?.click()}
                 aria-label={ui.addFileShort}
                 title={ui.uploadFileTooltip}
-                className="ml-2.5 p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+                className={`ml-2.5 p-2 rounded-xl ${modeCfg.cardMutedSurface} hover:bg-black/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border ${modeCfg.cardBorder} flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50`}
               >
                 {isProcessingFile ? (
                   <Loader2 className={`w-4 h-4 animate-spin ${modeCfg.accentText}`} />
@@ -721,7 +721,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                     isTranscribingFallback
                   }
                   onClick={handleSubmitQuery}
-                  className={`px-4 py-2 rounded-xl ${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
+                  className={`px-4 py-2 rounded-xl ${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-all shadow-sm cursor-pointer`}
                 >
                   {isBusy ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -738,15 +738,15 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
             </div>
 
             {/* Action Strip */}
-            <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-2 flex-wrap text-xs">
+            <div className={`px-4 py-2.5 border-t ${modeCfg.cardBorder} ${modeCfg.cardMutedSurface} flex items-center justify-between gap-2 flex-wrap text-xs transition-colors duration-300`}>
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={toggleLiveTranscribe}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isRecording
                       ? 'bg-rose-600 border-rose-600 text-white'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-cyan-500 text-slate-700 dark:text-slate-200'
+                      : `${modeCfg.cardSurface} ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200`
                   }`}
                 >
                   {isRecording ? (
@@ -761,10 +761,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                   <button
                     type="button"
                     onClick={onToggleLocation}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                       useLocation
-                        ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-500 text-cyan-700 dark:text-cyan-300'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-cyan-500 text-slate-600 dark:text-slate-400'
+                        ? `${modeCfg.softBadgeBg} ${modeCfg.accentBorder} ${modeCfg.accentText}`
+                        : `${modeCfg.cardSurface} ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-600 dark:text-slate-400`
                     }`}
                     title={heroTxt.locationTitle}
                   >
@@ -782,15 +782,15 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
           {/* Live interim speech indicator */}
           {interimTranscript && (
-            <div className="text-left px-3.5 py-2 rounded-xl bg-cyan-50 dark:bg-cyan-950/40 border border-cyan-200 dark:border-cyan-800 text-xs text-cyan-800 dark:text-cyan-200">
+            <div className={`text-left px-3.5 py-2 rounded-xl ${modeCfg.softBadgeBg} border ${modeCfg.softBadgeBorder} text-xs ${modeCfg.accentText}`}>
               {heroTxt.listeningPrefix} {interimTranscript}
             </div>
           )}
 
           {/* Attached Files List Directly Below Search Bar */}
           {attachedFiles.length > 0 && (
-            <div className="text-left p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 shadow-sm">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div className={`text-left p-3.5 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-2.5 shadow-sm`}>
+              <div className={`flex items-center justify-between gap-2 pb-2 border-b ${modeCfg.cardBorder}`}>
                 <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
                   <FolderOpen className={`w-4 h-4 ${modeCfg.accentText}`} />
                   <span>
@@ -803,7 +803,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                     type="button"
                     disabled={isProcessingFile}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg ${modeCfg.cardMutedSurface} hover:bg-black/5 dark:hover:bg-white/10 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer`}
                   >
                     <Plus className="w-3 h-3" />
                     <span>{ui.addFileShort}</span>
@@ -825,7 +825,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                   return (
                     <li
                       key={file.id}
-                      className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 overflow-hidden"
+                      className={`rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} overflow-hidden`}
                     >
                       <div className="px-3 py-2 flex items-center justify-between gap-2">
                         <button
@@ -834,9 +834,9 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                           className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           {file.fileType === 'audio' ? (
-                            <FileAudio className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                            <FileAudio className={`w-4 h-4 ${modeCfg.accentText} shrink-0`} />
                           ) : (
-                            <FileText className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                            <FileText className={`w-4 h-4 ${modeCfg.accentText} shrink-0`} />
                           )}
                           <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {file.fileName}
@@ -862,7 +862,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                       </div>
 
                       {isExpanded && (
-                        <div className="px-3 pb-3 pt-2 border-t border-slate-200/70 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed max-h-48 overflow-y-auto bg-white/60 dark:bg-slate-900/40">
+                        <div className={`px-3 pb-3 pt-2 border-t ${modeCfg.cardBorder} text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed max-h-48 overflow-y-auto bg-white/60 dark:bg-black/20`}>
                           {file.fileContext || heroTxt.noSummaryAvailable}
                         </div>
                       )}
@@ -886,7 +886,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                 key={`${appMode}-${targetLanguage}-${i}`}
                 type="button"
                 onClick={() => onStartFlow(sq)}
-                className="px-3 py-1 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-slate-400 transition-colors cursor-pointer"
+                className={`px-3 py-1 rounded-lg ${modeCfg.cardSurface} hover:bg-black/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-300 border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} transition-colors cursor-pointer`}
               >
                 {sq}
               </button>
@@ -895,10 +895,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
           {/* Left-Aligned Vertically Stacked Recent Searches (Hourly Auto-Refresh) */}
           <div className="pt-3 text-left">
-            <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div className={`p-4 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-3 transition-colors duration-300`}>
+              <div className={`flex items-center justify-between gap-2 pb-2 border-b ${modeCfg.cardBorder}`}>
                 <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                  <Clock className={`w-4 h-4 ${modeCfg.accentText} shrink-0`} />
                   <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
                     {ui.recentSearchesTitle}
                   </h2>
@@ -913,7 +913,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                     onClick={onRefreshRecent}
                     disabled={isRefreshingRecent}
                     aria-label={heroTxt.refreshNow}
-                    className="p-1 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors"
+                    className={`p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 ${modeCfg.accentText} transition-colors cursor-pointer`}
                     title={heroTxt.refreshNow}
                   >
                     <RefreshCw
@@ -923,23 +923,23 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
                 </div>
               </div>
 
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              <ul className={`divide-y ${modeCfg.cardBorder}`}>
                 {recentSearches.map((entry, idx) => (
                   <li key={entry.id}>
                     <button
                       type="button"
                       onClick={() => onStartFlow(entry.query)}
-                      className="w-full py-2.5 text-left flex items-start justify-between gap-3 group hover:bg-slate-50 dark:hover:bg-slate-950/60 px-2 -mx-2 rounded-lg transition-colors"
+                      className="w-full py-2.5 text-left flex items-start justify-between gap-3 group hover:bg-black/5 dark:hover:bg-white/5 px-2 -mx-2 rounded-lg transition-colors cursor-pointer"
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 transition-colors truncate">
+                        <div className={`text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 transition-colors truncate`}>
                           {idx + 1}. {entry.query}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                           {entry.category} · {entry.summaryHint}
                         </div>
                       </div>
-                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-400 shrink-0 mt-1" />
+                      <ArrowRight className={`w-3.5 h-3.5 ${modeCfg.accentText} opacity-60 group-hover:opacity-100 shrink-0 mt-1 transition-opacity`} />
                     </button>
                   </li>
                 ))}
@@ -954,10 +954,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         <button
           type="button"
           onClick={() => onOpenVoiceModal('voice')}
-          className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-cyan-400 text-left transition-all space-y-1"
+          className={`p-3.5 rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-left transition-all space-y-1 cursor-pointer`}
         >
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-            <Mic className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+            <Mic className={`w-4 h-4 ${modeCfg.accentText}`} />
             <span>{ui.shortcutVoiceTitle}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -968,10 +968,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         <button
           type="button"
           onClick={onOpenResearchModal}
-          className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-cyan-400 text-left transition-all space-y-1"
+          className={`p-3.5 rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-left transition-all space-y-1 cursor-pointer`}
         >
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-            <Microscope className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <Microscope className={`w-4 h-4 ${modeCfg.accentText}`} />
             <span>{ui.shortcutResearchTitle}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -982,10 +982,10 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         <button
           type="button"
           onClick={onOpenDocsModal}
-          className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-cyan-400 text-left transition-all space-y-1"
+          className={`p-3.5 rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-left transition-all space-y-1 cursor-pointer`}
         >
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <FileSpreadsheet className={`w-4 h-4 ${modeCfg.accentText}`} />
             <span>{ui.shortcutDocsTitle}</span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">

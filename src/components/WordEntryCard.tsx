@@ -56,7 +56,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
       id: entry.id,
       title: `${entry.word} ${entry.phonetics}`,
       originalTitle: entry.word,
-      source: primaryCit?.domain || 'AXOVARA [WORDS]',
+      source: primaryCit?.domain || 'AXOVARA WORDS',
       sourceType: 'official',
       url: primaryCit?.url || '#',
       lens: ['all'],
@@ -76,12 +76,12 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
     <article
       className={`${
         compact ? 'p-4' : 'p-6'
-      } rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4`}
+      } rounded-2xl bg-white/95 dark:bg-[#231708]/92 border border-amber-200/80 dark:border-amber-900/60 space-y-4`}
     >
       {/* 1. 単語 & 2. 発音記号 */}
-      <div className="flex items-start justify-between gap-4 flex-wrap pb-3 border-b border-slate-100 dark:border-slate-800">
+      <div className="flex items-start justify-between gap-4 flex-wrap pb-3 border-b border-amber-200/60 dark:border-amber-900/50">
         <div className="space-y-1.5">
-          <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+          <div className="text-xs font-semibold text-orange-700 dark:text-amber-300">
             {entry.readingOrPartOfSpeech}
           </div>
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -95,7 +95,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
             <button
               type="button"
               onClick={() => speakWord(entry.word)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-orange-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-xs font-semibold cursor-pointer"
             >
               <Volume2 className="w-3.5 h-3.5" />
               <span>{ui.wordListen}</span>
@@ -105,7 +105,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
                 href={`/?mode=pictures&q=${encodeURIComponent(entry.word)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-semibold"
               >
                 <ImageIcon className="w-3.5 h-3.5" />
                 <span>{ui.wordSeeImages}</span>
@@ -128,7 +128,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               isSaved
                 ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white'
             }`}
           >
             {isSaved ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -156,16 +156,16 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
 
       {/* 4. 例文 */}
       {entry.examples.length > 0 && (
-        <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="space-y-2 pt-3 border-t border-amber-200/60 dark:border-amber-900/50">
           <h4 className="text-xs font-bold tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <Quote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <Quote className="w-3.5 h-3.5 text-orange-600 dark:text-amber-400" />
             <span>{ui.wordExamplesLabel}</span>
           </h4>
           <div className="space-y-2">
             {entry.examples.map((ex, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1"
+                className="p-3 rounded-xl bg-[#fffbf2] dark:bg-[#191005]/80 border border-amber-200/70 dark:border-amber-900/50 space-y-1"
               >
                 <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
                   {ex.sentence}
@@ -183,22 +183,22 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
 
       {/* 5. 引用源 */}
       {entry.citations.length > 0 && (
-        <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+        <div className="space-y-2 pt-3 border-t border-amber-200/60 dark:border-amber-900/50">
           <h4 className="text-xs font-bold tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <Link2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <Link2 className="w-3.5 h-3.5 text-orange-600 dark:text-amber-400" />
             <span>{ui.wordCitationsLabel}</span>
           </h4>
           <div className="space-y-2">
             {entry.citations.map((cit, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 text-xs space-y-1"
+                className="p-3 rounded-xl bg-[#fffbf2]/80 dark:bg-[#191005]/70 border border-amber-200/70 dark:border-amber-900/50 text-xs space-y-1"
               >
                 <a
                   href={cit.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1.5"
+                  className="font-bold text-orange-700 dark:text-amber-300 hover:underline inline-flex items-center gap-1.5"
                 >
                   <span>{cit.title}</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
@@ -219,7 +219,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
 
       {/* Related Words */}
       {entry.relatedWords.length > 0 && (
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 flex-wrap">
+        <div className="pt-3 border-t border-amber-200/60 dark:border-amber-900/50 flex items-center gap-2 flex-wrap">
           <span className="text-xs text-slate-500 dark:text-slate-400">
             {ui.wordRelatedLabel}
           </span>
@@ -229,7 +229,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
                 key={idx}
                 type="button"
                 onClick={() => onSelectRelatedWord(rw)}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                className="px-2.5 py-1 rounded-lg bg-[#fffbf2] hover:bg-amber-100 dark:bg-[#191005] dark:hover:bg-amber-950/60 text-xs font-medium text-slate-700 dark:text-slate-200 border border-amber-200 dark:border-amber-900/60 cursor-pointer"
               >
                 {rw}
               </button>
@@ -239,7 +239,7 @@ export const WordEntryCard: React.FC<WordEntryCardProps> = ({
                 href={`/?mode=words&q=${encodeURIComponent(rw)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                className="px-2.5 py-1 rounded-lg bg-[#fffbf2] hover:bg-amber-100 dark:bg-[#191005] dark:hover:bg-amber-950/60 text-xs font-medium text-slate-700 dark:text-slate-200 border border-amber-200 dark:border-amber-900/60"
               >
                 {rw}
               </a>

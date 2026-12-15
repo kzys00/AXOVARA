@@ -181,10 +181,13 @@ export default function App() {
   }, [themeMode]);
 
   useEffect(() => {
+    const root = document.documentElement;
     if (effectiveIsDark) {
-      document.documentElement.classList.add('dark');
+      root.classList.add('dark');
+      root.style.colorScheme = 'dark';
     } else {
-      document.documentElement.classList.remove('dark');
+      root.classList.remove('dark');
+      root.style.colorScheme = 'light';
     }
   }, [effectiveIsDark]);
 
@@ -752,10 +755,20 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col transition-colors duration-300 ${
-        effectiveIsDark ? `${modeCfg.pageBgDark} text-slate-100` : `${modeCfg.pageBgLight} text-slate-900`
+      className={`min-h-screen flex flex-col relative transition-colors duration-300 ${
+        effectiveIsDark
+          ? `${modeCfg.pageBgDark} text-slate-100`
+          : `${modeCfg.pageBgLight} text-slate-900`
       }`}
     >
+      {/* Subtle Light/Dark Atmospheric Base Glow per Mode */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 transition-opacity duration-500 ${
+          effectiveIsDark ? modeCfg.ambientGlowDark : modeCfg.ambientGlowLight
+        }`}
+      />
+      <div className="relative z-10 min-h-screen flex flex-col">
       <Header
         appMode={appMode}
         modeDirection={modeDirection}
@@ -854,7 +867,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => handleBeginInvestigation(false)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold cursor-pointer"
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white text-xs font-semibold cursor-pointer`}
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             <span>{ui.clarifyRetry}</span>
@@ -945,6 +958,7 @@ export default function App() {
             }`}
           >
             <ActionCanvas
+              appMode={appMode}
               items={canvasItems}
               targetLanguage={targetLanguage}
               onRemoveItem={handleRemoveFromCanvas}
@@ -957,7 +971,11 @@ export default function App() {
         </div>
       </main>
 
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/80 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+      <footer
+        className={`border-t ${modeCfg.cardBorder} ${
+          effectiveIsDark ? modeCfg.footerBgDark : modeCfg.footerBgLight
+        } backdrop-blur-md py-3.5 text-xs text-slate-500 dark:text-slate-400 transition-colors duration-300`}
+      >
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
             Axovara {modeCfg.bracketText} — {modeCfg.title[targetLanguage] || modeCfg.title.ja}
@@ -965,6 +983,7 @@ export default function App() {
           <span>{ui.footerModesSummary}</span>
         </div>
       </footer>
+      </div>
 
       {/* Modals */}
       <CardSummaryModal

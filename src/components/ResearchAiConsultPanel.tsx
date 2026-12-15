@@ -27,6 +27,7 @@ import {
   transcribeAudioFile,
 } from '../utils/geminiClient';
 import { stripCitationsFromReportText } from '../utils/researchHelpers';
+import { APP_MODE_CONFIG } from '../utils/modeConfig';
 
 interface ResearchAiConsultPanelProps {
   report: ResearchReport;
@@ -259,6 +260,7 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
   onRunFreshResearch,
 }) => {
   const txt = CONSULT_UI[targetLanguage] || CONSULT_UI.ja;
+  const modeCfg = APP_MODE_CONFIG.research;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -426,10 +428,10 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
   return (
     <div className="space-y-4">
       {/* Continuous Related Search & Material Upload Bar */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
+      <div className={`p-4 sm:p-5 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-3 shadow-sm`}>
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-            <Search className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+            <Search className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
             <span>{txt.followUpBarTitle}</span>
           </div>
 
@@ -444,12 +446,12 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
             type="button"
             disabled={isUploadingMaterial}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-cyan-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} text-slate-700 dark:text-slate-200 border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0`}
           >
             {isUploadingMaterial ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-600" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
             ) : (
-              <Upload className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+              <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             )}
             <span>{isUploadingMaterial ? txt.uploadExtraLoading : txt.uploadExtraBtn}</span>
           </button>
@@ -467,12 +469,12 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
             value={followUpQuery}
             onChange={(e) => setFollowUpQuery(e.target.value)}
             placeholder={txt.followUpPlaceholder}
-            className="flex-1 min-w-[200px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-cyan-500 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none"
+            className={`flex-1 min-w-[200px] px-3.5 py-2.5 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} focus:border-indigo-500 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none`}
           />
           <button
             type="submit"
             disabled={!followUpQuery.trim() || isAppendingSearch}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl ${modeCfg.accentBg} ${modeCfg.accentBgHover} disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors`}
           >
             {isAppendingSearch ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -485,9 +487,9 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
             <button
               type="button"
               onClick={() => onRunFreshResearch(followUpQuery.trim())}
-              className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className={`inline-flex items-center gap-1 px-3 py-2.5 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               <span>{txt.followUpFreshSearch}</span>
             </button>
           )}
@@ -504,12 +506,12 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
       </div>
 
       {/* Embedded Multi-Turn AI Consultation Panel */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
+      <div className={`rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} overflow-hidden flex flex-col shadow-sm`}>
         {/* Header & Role Controls */}
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-3">
+        <div className={`p-4 border-b ${modeCfg.cardBorder} ${modeCfg.cardMutedSurface} space-y-3`}>
           <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 text-cyan-600 dark:text-cyan-400">
+              <div className={`p-2 rounded-xl ${modeCfg.softBadgeBg} border ${modeCfg.softBadgeBorder} ${modeCfg.accentText}`}>
                 <Bot className="w-5 h-5" />
               </div>
               <div>
@@ -524,7 +526,7 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setMessages([])}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-slate-500 hover:text-rose-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-slate-500 hover:text-rose-500 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{txt.clearChat}</span>
@@ -536,7 +538,7 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
             <select
               value={rolePreset}
               onChange={(e) => setRolePreset(e.target.value as any)}
-              className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+              className={`px-3 py-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} text-slate-800 dark:text-slate-200`}
             >
               <option value="strategist">{txt.roleStrategist}</option>
               <option value="critic">{txt.roleCritic}</option>
@@ -547,7 +549,7 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
             <select
               value={modelMode}
               onChange={(e) => setModelMode(e.target.value as any)}
-              className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+              className={`px-3 py-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} text-slate-800 dark:text-slate-200`}
             >
               <option value="balanced">{txt.modeBalanced}</option>
               <option value="deep">{txt.modeDeep}</option>
@@ -557,10 +559,10 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
         </div>
 
         {/* Messages Thread */}
-        <div className="p-4 space-y-3 min-h-[260px] max-h-[480px] overflow-y-auto bg-slate-50/40 dark:bg-slate-950/30">
+        <div className={`p-4 space-y-3 min-h-[260px] max-h-[480px] overflow-y-auto ${modeCfg.cardMutedSurface}`}>
           {messages.length === 0 && (
             <div className="py-8 text-center space-y-4">
-              <MessageSquare className="w-7 h-7 mx-auto text-cyan-600 dark:text-cyan-400 opacity-75" />
+              <MessageSquare className="w-7 h-7 mx-auto text-indigo-600 dark:text-indigo-400 opacity-75" />
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
                 {txt.emptyPrompt}
               </p>
@@ -570,7 +572,7 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => sendMessageText(chip)}
-                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-cyan-50 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+                    className={`px-3 py-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer transition-colors`}
                   >
                     {chip}
                   </button>
@@ -586,8 +588,8 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
                 <div
                   className={`max-w-[88%] px-4 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap ${
                     m.role === 'user'
-                      ? 'bg-cyan-600 text-white'
-                      : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
+                      ? `${modeCfg.accentBg} text-white`
+                      : `${modeCfg.cardSurface} text-slate-800 dark:text-slate-100 border ${modeCfg.cardBorder}`
                   }`}
                 >
                   {m.text}
@@ -602,7 +604,7 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                         isAdded
                           ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300'
-                          : 'bg-white hover:bg-cyan-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-cyan-700 dark:text-cyan-400 border border-slate-200 dark:border-slate-700'
+                          : `${modeCfg.cardSurface} ${modeCfg.accentText} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder}`
                       }`}
                     >
                       {isAdded ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
@@ -614,9 +616,9 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
                         type="button"
                         disabled={isAppendingSearch}
                         onClick={() => handleFollowUpSearchAndAppend(messages[idx - 1].text)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold cursor-pointer"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ${modeCfg.cardSurface} ${modeCfg.accentHoverBorder} text-slate-600 dark:text-slate-300 border ${modeCfg.cardBorder} text-[11px] font-semibold cursor-pointer`}
                       >
-                        <Search className="w-3 h-3 text-cyan-600 dark:text-cyan-400" />
+                        <Search className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
                         <span>{txt.searchThisTopic}</span>
                       </button>
                     )}
@@ -628,8 +630,8 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
 
           {loading && (
             <div className="flex justify-start">
-              <div className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <Loader2 className="w-4 h-4 animate-spin text-cyan-600 dark:text-cyan-400" />
+              <div className={`px-3.5 py-2.5 rounded-xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300`}>
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
                 <span>{txt.thinkingText}</span>
               </div>
             </div>
@@ -649,19 +651,19 @@ export const ResearchAiConsultPanel: React.FC<ResearchAiConsultPanelProps> = ({
             e.preventDefault();
             sendMessageText(input);
           }}
-          className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2"
+          className={`p-3 border-t ${modeCfg.cardBorder} ${modeCfg.cardSurface} flex items-center gap-2`}
         >
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={txt.inputPlaceholder}
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500"
+            className={`flex-1 px-3.5 py-2.5 rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500`}
           />
           <button
             type="submit"
             disabled={!input.trim() || loading}
-            className="p-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white disabled:opacity-40 cursor-pointer"
+            className={`p-2.5 rounded-xl ${modeCfg.accentBg} ${modeCfg.accentBgHover} text-white disabled:opacity-40 cursor-pointer`}
           >
             <Send className="w-4 h-4" />
           </button>
