@@ -10,6 +10,7 @@ import {
   pcmFloat32ToBase64,
   VoiceTranscriptEntry,
 } from '../utils/audioUtils';
+import { sendChatTurn, transcribeAudioFile } from '../utils/geminiClient';
 import {
   ArrowRight,
   Languages,
@@ -46,6 +47,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const [textInput, setTextInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [pendingSearchQuery, setPendingSearchQuery] = useState<string | null>(null);
+  const [httpFallbackMode, setHttpFallbackMode] = useState(false);
+  const [isHttpRecording, setIsHttpRecording] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const wsReadyRef = useRef(false);
@@ -56,6 +59,8 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const zeroGainRef = useRef<GainNode | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -96,6 +101,15 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     } catch {}
     zeroGainRef.current = null;
 
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+    }
+    mediaRecorderRef.current = null;
+    recordedChunksRef.current = [];
+    setIsHttpRecording(false);
+
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -120,6 +134,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   const stopSession = () => {
     sessionTokenRef.current += 1;
     cleanupMediaAndSocket(true);
+    setHttpFallbackMode(false);
     setPendingSearchQuery(null);
     setStatus('idle');
   };
@@ -169,6 +184,7 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
   ) => {
     const token = ++sessionTokenRef.current;
     cleanupMediaAndSocket(true);
+    setHttpFallbackMode(false);
     setStatus('connecting');
     setErrorMsg(null);
     setPendingSearchQuery(null);
@@ -301,15 +317,57 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
         } catch {}
       };
 
+      let fallbackEntered = false;
+      const enterHttpFallback = () => {
+        if (fallbackEntered || token !== sessionTokenRef.current || !streamRef.current) return false;
+        if (typeof MediaRecorder === 'undefined') return false;
+        fallbackEntered = true;
+        try {
+          processorRef.current?.disconnect();
+          zeroGainRef.current?.disconnect();
+        } catch {}
+        processorRef.current = null;
+        zeroGainRef.current = null;
+        inputCtxRef.current?.close().catch(() => {});
+        inputCtxRef.current = null;
+        try {
+          const recorder = new MediaRecorder(streamRef.current);
+          recordedChunksRef.current = [];
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+          };
+          recorder.start(250);
+          mediaRecorderRef.current = recorder;
+          setHttpFallbackMode(true);
+          setIsHttpRecording(true);
+          setStatus('active');
+          setTranscripts([
+            {
+              id: `sys-${Date.now()}`,
+              speaker: 'system',
+              text:
+                chosenMode === 'translate'
+                  ? `サーバーレス音声録音モードで接続しました（翻訳先: ${activeLang.toUpperCase()}）。話し終えたら「録音送信」を押してください。`
+                  : 'サーバーレス音声録音モードで接続しました。調べたい内容を話して「録音送信」を押すか、下の入力欄から送信してください。',
+            },
+          ]);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
       ws.onerror = () => {
         if (token !== sessionTokenRef.current) return;
+        if (!wsReadyRef.current && enterHttpFallback()) return;
         setErrorMsg('WebSocket接続に失敗しました。マイク権限とサーバー状態を確認してください。');
         setStatus('error');
         cleanupMediaAndSocket(false);
       };
 
       ws.onclose = () => {
-        if (token !== sessionTokenRef.current) return;
+        if (token !== sessionTokenRef.current || fallbackEntered) return;
+        if (!wsReadyRef.current && enterHttpFallback()) return;
         cleanupMediaAndSocket(false);
         setStatus((prev) => (prev === 'error' ? 'error' : 'idle'));
       };
@@ -321,10 +379,108 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
     }
   };
 
-  const handleSendTextToVoice = (e: React.FormEvent) => {
+  const handleHttpFallbackTurn = async (userText: string) => {
+    const cleanText = userText.trim();
+    if (!cleanText) return;
+    setAiBusy(true);
+    try {
+      if (mode === 'translate') {
+        const res = await sendChatTurn({
+          messages: [
+            {
+              role: 'user',
+              text: `Translate ONLY the following speech accurately into the target language without extra commentary:\n\n${cleanText}`,
+            },
+          ],
+          rolePreset: 'tutor',
+          modelMode: 'fast',
+          targetLanguage: translateLang,
+        });
+        setTranscripts((prev) => [
+          ...prev,
+          { id: `ai-${Date.now()}`, speaker: 'ai', text: res.reply, finalized: true },
+        ]);
+      } else {
+        setPendingSearchQuery(cleanText);
+        const res = await sendChatTurn({
+          messages: [{ role: 'user', text: `「${cleanText}」を調査するための要点を1〜2文で答えてください。` }],
+          rolePreset: 'strategist',
+          modelMode: 'fast',
+          targetLanguage,
+        });
+        setTranscripts((prev) => [
+          ...prev,
+          { id: `ai-${Date.now()}`, speaker: 'ai', text: res.reply, finalized: true },
+          { id: `sys-${Date.now()}`, speaker: 'system', text: `調査候補を設定: 「${cleanText}」` },
+        ]);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || '音声応答の処理に失敗しました。');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const submitHttpRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') return;
+    setIsHttpRecording(false);
+    setAiBusy(true);
+    recorder.onstop = async () => {
+      const mimeType = recorder.mimeType || 'audio/webm';
+      const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+      recordedChunksRef.current = [];
+      const token = sessionTokenRef.current;
+      try {
+        const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+        const file = new File([blob], `voice-turn.${ext}`, { type: mimeType });
+        const tr = await transcribeAudioFile(file, targetLanguage);
+        const spoken = (tr.transcript || '').trim();
+        if (spoken) {
+          setTranscripts((prev) => [
+            ...prev,
+            { id: `ut-${Date.now()}`, speaker: 'user', text: spoken, finalized: true },
+          ]);
+          await handleHttpFallbackTurn(spoken);
+        }
+      } catch (err: any) {
+        setErrorMsg(err?.message || '音声の文字起こしに失敗しました。');
+      } finally {
+        setAiBusy(false);
+        if (token === sessionTokenRef.current && streamRef.current) {
+          try {
+            const nextRec = new MediaRecorder(streamRef.current);
+            nextRec.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+            };
+            nextRec.start(250);
+            mediaRecorderRef.current = nextRec;
+            setIsHttpRecording(true);
+          } catch {}
+        }
+      }
+    };
+    try {
+      recorder.stop();
+    } catch {
+      setAiBusy(false);
+    }
+  };
+
+  const handleSendTextToVoice = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = textInput.trim();
-    if (!trimmed || !wsRef.current || !wsReadyRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+    if (!trimmed) return;
+    if (httpFallbackMode) {
+      setTranscripts((prev) => [
+        ...finalizeLatestTranscript(prev),
+        { id: `ut-${Date.now()}`, speaker: 'user', text: trimmed, finalized: true },
+      ]);
+      setTextInput('');
+      await handleHttpFallbackTurn(trimmed);
+      return;
+    }
+    if (!wsRef.current || !wsReadyRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       return;
     }
     wsRef.current.send(JSON.stringify({ text: trimmed }));
@@ -526,30 +682,49 @@ export const VoiceLiveModal: React.FC<VoiceLiveModalProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="text-xs text-slate-500 dark:text-slate-400">
               {status === 'connecting' && 'マイクとLive APIに接続中...'}
-              {status === 'active' && (aiBusy ? 'AIが応答中...' : '音声入力を受信中（話しかけてください）')}
+              {status === 'active' &&
+                (aiBusy
+                  ? 'AIが処理中...'
+                  : httpFallbackMode
+                  ? '録音中（話し終えたら「録音送信」を押してください）'
+                  : '音声入力を受信中（話しかけてください）')}
               {status === 'idle' && '待機中'}
               {status === 'error' && '接続エラー'}
             </div>
 
-            {status === 'active' || status === 'connecting' ? (
-              <button
-                type="button"
-                onClick={stopSession}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors"
-              >
-                <MicOff className="w-4 h-4" />
-                <span>セッション停止</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => startSession(mode)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors"
-              >
-                <Mic className="w-4 h-4" />
-                <span>マイクを開始</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {httpFallbackMode && status === 'active' && isHttpRecording && (
+                <button
+                  type="button"
+                  disabled={aiBusy}
+                  onClick={submitHttpRecording}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold disabled:opacity-50 transition-colors"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>録音送信</span>
+                </button>
+              )}
+
+              {status === 'active' || status === 'connecting' ? (
+                <button
+                  type="button"
+                  onClick={stopSession}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors"
+                >
+                  <MicOff className="w-4 h-4" />
+                  <span>セッション停止</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startSession(mode)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors"
+                >
+                  <Mic className="w-4 h-4" />
+                  <span>マイクを開始</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

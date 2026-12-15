@@ -1,9 +1,9 @@
-import {
+import type {
   CanvasItem,
   CitationItem,
   ExpertiseLevel,
   ResearchReport,
-} from '../types/search';
+} from '../types/search.ts';
 
 export const ONE_HOUR_MS = 60 * 60 * 1000;
 

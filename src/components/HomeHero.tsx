@@ -79,6 +79,8 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
   // Live microphone transcription state (/ws/live-transcribe)
   const [isRecording, setIsRecording] = useState(false);
+  const [isHttpFallbackRecording, setIsHttpFallbackRecording] = useState(false);
+  const [isTranscribingFallback, setIsTranscribingFallback] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [micError, setMicError] = useState<string | null>(null);
 
@@ -89,6 +91,8 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const zeroGainRef = useRef<GainNode | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
   const latestQueryRef = useRef(query);
   latestQueryRef.current = query;
   const latestInterimRef = useRef(interimTranscript);
@@ -106,6 +110,14 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     } catch {}
     zeroGainRef.current = null;
 
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+    }
+    mediaRecorderRef.current = null;
+    recordedChunksRef.current = [];
+
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -120,6 +132,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
       } catch {}
       wsRef.current = null;
     }
+    setIsHttpFallbackRecording(false);
     setIsRecording(false);
   };
 
@@ -133,8 +146,74 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     return merged;
   };
 
-  const stopLiveTranscribe = (commitPending: boolean = true) => {
+  const finalizeHttpFallbackRecording = async (): Promise<string> => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') {
+      cleanupTranscribeMedia(true);
+      return latestQueryRef.current.trim();
+    }
+
+    setIsTranscribingFallback(true);
+    setInterimTranscript('録音音声を文字起こし中...');
+
+    return new Promise((resolve) => {
+      recorder.onstop = async () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+        recordedChunksRef.current = [];
+        mediaRecorderRef.current = null;
+        cleanupTranscribeMedia(true);
+
+        if (blob.size < 256) {
+          setInterimTranscript('');
+          setIsTranscribingFallback(false);
+          resolve(latestQueryRef.current.trim());
+          return;
+        }
+
+        try {
+          const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
+          const file = new File([blob], `voice-input.${ext}`, { type: mimeType });
+          const res = await transcribeAudioFile(file, targetLanguage);
+          const added = (res.transcript || '').trim();
+          const base = latestQueryRef.current.trim();
+          const merged = added ? (base ? `${base} ${added}` : added) : base;
+          if (added) {
+            onQueryChange(merged);
+          }
+          setInterimTranscript('');
+          resolve(merged);
+        } catch (err: any) {
+          setMicError(err?.message || '音声の文字起こしに失敗しました。');
+          setInterimTranscript('');
+          resolve(latestQueryRef.current.trim());
+        } finally {
+          setIsTranscribingFallback(false);
+        }
+      };
+
+      try {
+        recorder.stop();
+      } catch {
+        cleanupTranscribeMedia(true);
+        setInterimTranscript('');
+        setIsTranscribingFallback(false);
+        resolve(latestQueryRef.current.trim());
+      }
+    });
+  };
+
+  const stopLiveTranscribe = async (commitPending: boolean = true) => {
     transcribeTokenRef.current += 1;
+    if (isHttpFallbackRecording && mediaRecorderRef.current) {
+      if (commitPending) {
+        await finalizeHttpFallbackRecording();
+      } else {
+        setInterimTranscript('');
+        cleanupTranscribeMedia(true);
+      }
+      return;
+    }
     if (commitPending) {
       commitPendingInterim();
     } else {
@@ -245,14 +324,58 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
         } catch {}
       };
 
+      const startHttpRecorderFallback = () => {
+        if (token !== transcribeTokenRef.current || !streamRef.current) return false;
+        if (typeof MediaRecorder === 'undefined') return false;
+        try {
+          processorRef.current?.disconnect();
+        } catch {}
+        processorRef.current = null;
+        try {
+          zeroGainRef.current?.disconnect();
+        } catch {}
+        zeroGainRef.current = null;
+        if (audioCtxRef.current) {
+          audioCtxRef.current.close().catch(() => {});
+          audioCtxRef.current = null;
+        }
+        try {
+          const recorder = new MediaRecorder(streamRef.current);
+          recordedChunksRef.current = [];
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) {
+              recordedChunksRef.current.push(ev.data);
+            }
+          };
+          recorder.start(250);
+          mediaRecorderRef.current = recorder;
+          setIsHttpFallbackRecording(true);
+          setIsRecording(true);
+          setInterimTranscript('録音中...（「文字起こし停止」で自動変換します）');
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      let fallbackActivated = false;
+
       ws.onerror = () => {
         if (token !== transcribeTokenRef.current) return;
+        if (!wsReadyRef.current && !fallbackActivated) {
+          fallbackActivated = startHttpRecorderFallback();
+          if (fallbackActivated) return;
+        }
         setMicError('音声文字起こし接続に失敗しました。マイク権限をご確認ください。');
         cleanupTranscribeMedia(false);
       };
 
       ws.onclose = () => {
-        if (token !== transcribeTokenRef.current) return;
+        if (token !== transcribeTokenRef.current || fallbackActivated) return;
+        if (!wsReadyRef.current) {
+          fallbackActivated = startHttpRecorderFallback();
+          if (fallbackActivated) return;
+        }
         cleanupTranscribeMedia(false);
       };
     } catch (err: any) {
@@ -297,11 +420,17 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
     }
   };
 
-  const handleSubmitQuery = () => {
-    if (isBusy || isProcessingFile) return;
-    const finalQuery = isRecording ? commitPendingInterim() : query.trim();
+  const handleSubmitQuery = async () => {
+    if (isBusy || isProcessingFile || isTranscribingFallback) return;
+    let finalQuery = query.trim();
     if (isRecording) {
-      stopLiveTranscribe(false);
+      if (isHttpFallbackRecording && mediaRecorderRef.current) {
+        transcribeTokenRef.current += 1;
+        finalQuery = await finalizeHttpFallbackRecording();
+      } else {
+        finalQuery = commitPendingInterim();
+        await stopLiveTranscribe(false);
+      }
     }
     if (finalQuery) {
       onStartFlow(finalQuery);
@@ -378,7 +507,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
 
                 <button
                   type="button"
-                  disabled={isBusy || (!query.trim() && !interimTranscript.trim()) || isProcessingFile}
+                  disabled={isBusy || (!query.trim() && !interimTranscript.trim() && !isHttpFallbackRecording) || isProcessingFile || isTranscribingFallback}
                   onClick={handleSubmitQuery}
                   className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
                 >

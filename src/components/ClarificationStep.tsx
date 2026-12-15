@@ -10,6 +10,7 @@ import {
   FileText,
   HelpCircle,
   Loader2,
+  RotateCcw,
   SkipForward,
 } from 'lucide-react';
 
@@ -24,6 +25,7 @@ interface ClarificationStepProps {
   onSelectOption: (questionId: string, label: string, multiSelect?: boolean) => void;
   onCustomNoteChange: (note: string) => void;
   onStartResearch: (skipQuestions?: boolean) => void;
+  onRetry?: () => void;
   onBackToHome: () => void;
 }
 
@@ -45,6 +47,7 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
   onSelectOption,
   onCustomNoteChange,
   onStartResearch,
+  onRetry,
   onBackToHome,
 }) => {
   const answeredCount = questions.filter((q) => (answers[q.id] || []).length > 0).length;
@@ -99,17 +102,29 @@ export const ClarificationStep: React.FC<ClarificationStepProps> = ({
       )}
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-800 dark:text-rose-200 space-y-2">
+        <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-800 dark:text-rose-200 space-y-2.5">
           <p className="font-bold">質問の生成中にエラーが発生しました</p>
-          <p className="text-xs">{error}</p>
-          <button
-            type="button"
-            onClick={() => onStartResearch(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 text-white text-xs font-semibold"
-          >
-            <span>質問をスキップして調査を開始</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <p className="text-xs leading-relaxed">{error}</p>
+          <div className="flex items-center flex-wrap gap-2">
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-100/60 text-xs font-semibold"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>質問生成を再試行</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onStartResearch(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold"
+            >
+              <span>質問をスキップして調査を開始</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 

@@ -534,6 +534,7 @@ export default function App() {
                 onSelectOption={handleSelectClarifyOption}
                 onCustomNoteChange={setClarifyNote}
                 onStartResearch={handleBeginInvestigation}
+                onRetry={() => handleStartGuidedFlow(activeQuery)}
                 onBackToHome={handleResetToHome}
               />
             )}

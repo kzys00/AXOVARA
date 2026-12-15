@@ -12,6 +12,7 @@ import {
   WebSource,
 } from '../types/search';
 import { consumeSseStream } from './sseUtils';
+import { extractApiErrorMessage, parseJsonApiResponse } from './apiResponse';
 
 export interface SearchApiResponse {
   query: string;
@@ -28,11 +29,7 @@ export async function fetchRecentSearches(): Promise<{
   nextRefreshAt: string;
 }> {
   const response = await fetch('/api/recent-searches');
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || '最近の検索履歴の取得に失敗しました。');
-  }
-  return data;
+  return parseJsonApiResponse(response, '最近の検索履歴の取得に失敗しました。');
 }
 
 export async function transcribeAudioFile(
@@ -47,11 +44,7 @@ export async function transcribeAudioFile(
     method: 'POST',
     body: form,
   });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || '音声の文字起こしに失敗しました。');
-  }
-  return data;
+  return parseJsonApiResponse(response, '音声の文字起こしに失敗しました。');
 }
 
 export async function generateClarificationQuestions(
@@ -68,11 +61,7 @@ export async function generateClarificationQuestions(
     body: JSON.stringify(params),
     signal,
   });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || '確認質問の生成に失敗しました。');
-  }
-  return data;
+  return parseJsonApiResponse(response, '確認質問の生成に失敗しました。');
 }
 
 export async function synthesizeCanvasReport(
@@ -84,11 +73,7 @@ export async function synthesizeCanvasReport(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ items, targetLanguage }),
   });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || '統合要約レポートの生成に失敗しました。');
-  }
-  return data;
+  return parseJsonApiResponse(response, '統合要約レポートの生成に失敗しました。');
 }
 
 export async function translateResearchReport(
@@ -100,11 +85,11 @@ export async function translateResearchReport(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ targetLanguage, report }),
   });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'レポート翻訳に失敗しました。');
-  }
-  return data.report as ResearchReport;
+  const data = await parseJsonApiResponse<{ report: ResearchReport }>(
+    response,
+    'レポート翻訳に失敗しました。'
+  );
+  return data.report;
 }
 
 export async function executeGeminiSearch(
@@ -117,10 +102,7 @@ export async function executeGeminiSearch(
     body: JSON.stringify({ query, targetLanguage }),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.message || data.error || '検索の実行に失敗しました。');
-  }
+  const data = await parseJsonApiResponse<any>(response, '検索の実行に失敗しました。');
 
   return {
     query: data.query || query,
@@ -143,10 +125,7 @@ export async function translateSearchResults(
     body: JSON.stringify({ targetLanguage, overview, cards }),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || '翻訳に失敗しました。');
-  }
+  const data = await parseJsonApiResponse<any>(response, '翻訳に失敗しました。');
 
   const translatedMap = new Map<string, any>(
     (data.cards || []).map((c: any) => [c.id, c])
@@ -182,11 +161,7 @@ export async function summarizeCardGrounded(
     body: JSON.stringify({ card, targetLanguage, fetchPageBody }),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'カード要約の生成に失敗しました。');
-  }
-  return data as CardGroundedSummary;
+  return parseJsonApiResponse<CardGroundedSummary>(response, 'カード要約の生成に失敗しました。');
 }
 
 export async function discoverChainNodes(
@@ -211,11 +186,7 @@ export async function discoverChainNodes(
     signal,
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || '芋づる式探索に失敗しました。');
-  }
-  return data;
+  return parseJsonApiResponse(response, '芋づる式探索に失敗しました。');
 }
 
 export async function analyzeUploadedDocument(
@@ -233,11 +204,7 @@ export async function analyzeUploadedDocument(
     body: form,
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'ドキュメント分析に失敗しました。');
-  }
-  return data as DocumentAnalysisResult;
+  return parseJsonApiResponse<DocumentAnalysisResult>(response, 'ドキュメント分析に失敗しました。');
 }
 
 export async function sendChatTurn(params: {
@@ -253,11 +220,7 @@ export async function sendChatTurn(params: {
     body: JSON.stringify(params),
   });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || 'チャット応答の生成に失敗しました。');
-  }
-  return data;
+  return parseJsonApiResponse(response, 'チャット応答の生成に失敗しました。');
 }
 
 export type ResearchFlowStreamEvent =
@@ -286,8 +249,8 @@ export async function runGuidedResearchStream(
   });
 
   if (!response.ok || !response.body) {
-    const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || data.message || '調査フローの開始に失敗しました。');
+    const errMsg = await extractApiErrorMessage(response, '調査フローの開始に失敗しました。');
+    throw new Error(errMsg);
   }
 
   let receivedTerminalEvent = false;

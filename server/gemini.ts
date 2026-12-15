@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import { extractDomain, isGoogleSearchOrRedirectUrl, isSafeExternalUrl } from '../src/utils/linkUtils.ts';
-import {
+import type {
   MapPlaceLink,
   RecentSearchEntry,
   SupportedLanguageCode,
@@ -92,9 +92,9 @@ export async function resolveRealUrl(rawUrl: string): Promise<string | null> {
   }
 
   try {
-    for (let hop = 0; hop < 4; hop++) {
+    for (let hop = 0; hop < 2; hop++) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2200);
+      const timer = setTimeout(() => controller.abort(), 1400);
       try {
         const res = await fetch(currentUrl, {
           method: 'GET',
@@ -158,7 +158,7 @@ export async function fetchPageDetailsAndFigures(rawUrl: string): Promise<{
     return { plainText: '', imageUrls: [] };
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3200);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const res = await fetch(rawUrl, {
       method: 'GET',
@@ -592,6 +592,7 @@ export async function generateContentWithFallback(params: {
   primaryModel?: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
   contents: any;
   config?: Record<string, any>;
+  primaryTimeoutMs?: number;
 }) {
   const now = Date.now();
   const requestedPrimary = params.primaryModel || 'gemini-4-hydrogen';
@@ -606,15 +607,13 @@ export async function generateContentWithFallback(params: {
     primary === 'gemini-4-hydrogen'
       ? [
           { model: 'gemini-4-hydrogen', delayMs: 0 },
-          { model: 'gemini-3.5-flash-lite', delayMs: 400 },
-          { model: 'gemini-3.5-flash-lite', delayMs: 1400 },
-          { model: 'gemini-3.5-flash-lite', delayMs: 2800 },
+          { model: 'gemini-3.5-flash-lite', delayMs: 250 },
+          { model: 'gemini-3.5-flash-lite', delayMs: 1000 },
         ]
       : [
           { model: 'gemini-3.5-flash-lite', delayMs: 0 },
-          { model: 'gemini-3.5-flash-lite', delayMs: 700 },
-          { model: 'gemini-3.5-flash-lite', delayMs: 1700 },
-          { model: 'gemini-3.5-flash-lite', delayMs: 3200 },
+          { model: 'gemini-3.5-flash-lite', delayMs: 500 },
+          { model: 'gemini-3.5-flash-lite', delayMs: 1400 },
         ];
 
   let lastErr: any = null;
@@ -633,17 +632,27 @@ export async function generateContentWithFallback(params: {
       delete attemptConfig.tools;
     }
     try {
-      return await ai.models.generateContent({
+      const reqPromise = ai.models.generateContent({
         model: activeModel,
         contents: params.contents,
         config: attemptConfig,
       });
+      if (activeModel === 'gemini-4-hydrogen' && params.primaryTimeoutMs && params.primaryTimeoutMs > 0) {
+        return await Promise.race([
+          reqPromise,
+          new Promise<never>((_resolve, reject) =>
+            setTimeout(() => reject(new Error('429_TIMEOUT_FALLBACK')), params.primaryTimeoutMs)
+          ),
+        ]);
+      }
+      return await reqPromise;
     } catch (err: any) {
       lastErr = err;
       const msg = String(err?.message || err || '');
       if (
         activeModel === 'gemini-4-hydrogen' &&
-        (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('quota'))
+        (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('quota')) &&
+        !msg.includes('429_TIMEOUT_FALLBACK')
       ) {
         hydrogenQuotaExhaustedUntil = Date.now() + 10 * 60 * 1000;
       }
@@ -782,7 +791,7 @@ export async function scoreSourcesWithDecisionApi(
   const scores = new Map<string, { authorityScore: number; isOfficialOrPaper: boolean }>();
   if (candidates.length === 0) return scores;
 
-  const slice = candidates.slice(0, 14);
+  const slice = candidates.slice(0, 10);
   const rubricCriteria = [
     'Unrelated or low-credibility spam/promo page.',
     'General informal personal blog or forum post.',

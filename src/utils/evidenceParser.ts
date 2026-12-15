@@ -1,4 +1,4 @@
-import { CardSourceSection, EvidencePoint } from '../types/search';
+import type { CardSourceSection, EvidencePoint } from '../types/search.ts';
 
 export function normalizeForQuoteCheck(text: string): string {
   return (text || '')

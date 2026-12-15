@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { SearchResultCard, SupportedLanguageCode, WebSource } from '../types/search';
 import { consumeSseStream } from '../utils/sseUtils';
+import { extractApiErrorMessage } from '../utils/apiResponse';
 import {
   Check,
   CheckCircle2,
@@ -84,8 +85,8 @@ export const DeepResearchModal: React.FC<DeepResearchModalProps> = ({
       });
 
       if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || 'リサーチの開始に失敗しました。');
+        const errMsg = await extractApiErrorMessage(response, 'リサーチの開始に失敗しました。');
+        throw new Error(errMsg);
       }
 
       let receivedReport = false;
