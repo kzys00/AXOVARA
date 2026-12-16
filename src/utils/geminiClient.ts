@@ -1,4 +1,5 @@
 import {
+  AppMode,
   CanvasItem,
   CardGroundedSummary,
   ChainNode,
@@ -6,6 +7,7 @@ import {
   ClarificationQuestion,
   DocumentAnalysisResult,
   ExpertiseLevel,
+  GlobalPoolSummary,
   PicturesSearchResult,
   PictureTabGroup,
   RecentSearchEntry,
@@ -33,9 +35,64 @@ export async function fetchRecentSearches(): Promise<{
   items: RecentSearchEntry[];
   updatedAt: string;
   nextRefreshAt: string;
+  poolStats?: GlobalPoolSummary;
+  personalItems?: RecentSearchEntry[];
 }> {
-  const response = await fetch('/api/recent-searches');
+  const response = await fetch('/api/recent-searches', {
+    credentials: 'include',
+  });
   return parseJsonApiResponse(response, '最近の検索履歴の取得に失敗しました。');
+}
+
+export async function recordPersonalCookieSearch(params: {
+  query: string;
+  category?: string;
+  summaryHint?: string;
+  mode?: AppMode;
+}): Promise<{ personalItems: RecentSearchEntry[]; poolStats: GlobalPoolSummary }> {
+  const response = await fetch('/api/recent-searches/personal', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'AxovaraApp',
+    },
+    body: JSON.stringify(params),
+  });
+  return parseJsonApiResponse(response, '個人検索履歴の保存に失敗しました。');
+}
+
+export async function clearPersonalCookieSearches(query?: string): Promise<{
+  personalItems: RecentSearchEntry[];
+}> {
+  const response = await fetch('/api/recent-searches/personal', {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'AxovaraApp',
+    },
+    body: JSON.stringify(query ? { query } : {}),
+  });
+  return parseJsonApiResponse(response, '個人検索履歴の削除に失敗しました。');
+}
+
+export async function triggerServerRecentRollup(): Promise<{
+  items: RecentSearchEntry[];
+  updatedAt: string;
+  nextRefreshAt: string;
+  poolStats: GlobalPoolSummary;
+}> {
+  const response = await fetch('/api/recent-searches/rollup', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'AxovaraApp',
+    },
+    body: JSON.stringify({}),
+  });
+  return parseJsonApiResponse(response, 'ランキングの集計更新に失敗しました。');
 }
 
 export async function transcribeAudioFile(

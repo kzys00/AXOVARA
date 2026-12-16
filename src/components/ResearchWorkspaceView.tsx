@@ -8,6 +8,7 @@ import {
   SupportedLanguageCode,
   ViewType,
   WordEntry,
+  WorkspaceExportTarget,
 } from '../types/search';
 import { ChainDiscoveryView } from './views/ChainDiscoveryView';
 import { WordEntryCard } from './WordEntryCard';
@@ -38,11 +39,14 @@ import {
   HelpCircle,
   Image as ImageIcon,
   Link2,
+  ListTodo,
   Loader2,
+  Mail,
   MapPin,
   Plus,
   Quote,
   Search,
+  StickyNote,
   X,
 } from 'lucide-react';
 
@@ -59,6 +63,7 @@ interface ResearchWorkspaceViewProps {
   onAppendResearchPackage: (pkg: ResearchAppendResponse) => void;
   onRunFreshResearch?: (topic: string) => void;
   onBackToHome: () => void;
+  onOpenWorkspaceSave?: (target: WorkspaceExportTarget) => void;
 }
 
 const WORKSPACE_LOCAL: Record<
@@ -376,6 +381,7 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
   onAppendResearchPackage,
   onRunFreshResearch,
   onBackToHome,
+  onOpenWorkspaceSave,
 }) => {
   const ui = getUiText(targetLanguage);
   const wsTxt = WORKSPACE_LOCAL[targetLanguage] || WORKSPACE_LOCAL.ja;
@@ -763,6 +769,43 @@ export const ResearchWorkspaceView: React.FC<ResearchWorkspaceViewProps> = ({
               {isExportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
               <span>{ui.savePdf}</span>
             </button>
+
+            {onOpenWorkspaceSave && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkspaceSave('gmail')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
+                >
+                  <Mail className="w-3.5 h-3.5 text-rose-500" />
+                  <span>Gmail</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkspaceSave('keep')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
+                >
+                  <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Keep</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkspaceSave('docs')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
+                >
+                  <FileText className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Docs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkspaceSave('tasks')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} ${modeCfg.accentHoverBorder} text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
+                >
+                  <ListTodo className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>ToDo</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

@@ -8,12 +8,19 @@ import {
   type GeminiImageJudgment,
 } from '../src/utils/imageRelevance.ts';
 import type {
+  AppMode,
+  GlobalPoolSummary,
   MapPlaceLink,
   PictureItem,
+  PoolBufferEntry,
   RecentSearchEntry,
   SupportedLanguageCode,
 } from '../src/types/search.ts';
 import { ONE_HOUR_MS } from '../src/utils/researchHelpers.ts';
+import {
+  buildHourlyRankingFromBuffer,
+  upsertPoolBufferEntries,
+} from '../src/utils/recentRanking.ts';
 
 dotenv.config();
 
@@ -1238,130 +1245,185 @@ export async function fetchGoogleMapsGrounding(
 }
 
 // ============================================================
-// Lightweight 1-Hour Cached Recent Searches Store
+// Hourly Accumulation Pool -> Ranking Update -> Buffer Reset
 // ============================================================
+const INITIAL_GLOBAL_SEED: RecentSearchEntry[] = [
+  {
+    id: 'rec-1',
+    query: 'RAG（検索拡張生成）とGraphRAGの最新比較と実装構成',
+    category: 'AIアーキテクチャ',
+    searchedAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
+    hitCount: 142,
+    summaryHint: '公式ドキュメントとarXiv論文をもとに導入手順・精度比較を整理',
+    mode: 'research',
+  },
+  {
+    id: 'rec-2',
+    query: '量子誤り訂正のブレイクスルーと実用化ロードマップ',
+    category: '先端科学',
+    searchedAt: new Date(Date.now() - 28 * 60 * 1000).toISOString(),
+    hitCount: 98,
+    summaryHint: '表面符号と論理量子ビットの研究動向を初学者〜専門家別に解説',
+    mode: 'research',
+  },
+  {
+    id: 'rec-3',
+    query: 'Rust vs Go マイクロサービス選定基準と運用コスト',
+    category: 'ソフトウェア設計',
+    searchedAt: new Date(Date.now() - 44 * 60 * 1000).toISOString(),
+    hitCount: 84,
+    summaryHint: 'メモリ安全性・開発速度・レイテンシベンチマークを検証',
+    mode: 'research',
+  },
+  {
+    id: 'rec-4',
+    query: 'ペロブスカイト太陽電池の国内量産化と設置場所の課題',
+    category: 'エネルギー・地域',
+    searchedAt: new Date(Date.now() - 55 * 60 * 1000).toISOString(),
+    hitCount: 71,
+    summaryHint: '公的機関レポートと国内実証拠点マップ情報を統合',
+    mode: 'research',
+  },
+  {
+    id: 'rec-5',
+    query: 'EU AI Actの最新規制要件と日本企業への影響',
+    category: '法規制・ガバナンス',
+    searchedAt: new Date(Date.now() - 75 * 60 * 1000).toISOString(),
+    hitCount: 63,
+    summaryHint: 'EU公式条文と企業コンプライアンス指針の書抜を整理',
+    mode: 'research',
+  },
+];
+
 const recentSearchesStore: {
   lastRefreshedAt: number;
+  windowStartedAt: number;
+  totalSearches: number;
+  resetCount: number;
+  bufferEntries: PoolBufferEntry[];
   items: RecentSearchEntry[];
 } = {
-  lastRefreshedAt: 0,
-  items: [
-    {
-      id: 'rec-1',
-      query: 'RAG（検索拡張生成）とGraphRAGの最新比較と実装構成',
-      category: 'AIアーキテクチャ',
-      searchedAt: new Date(Date.now() - 12 * 60 * 1000).toISOString(),
-      hitCount: 142,
-      summaryHint: '公式ドキュメントとarXiv論文をもとに導入手順・精度比較を整理',
-    },
-    {
-      id: 'rec-2',
-      query: '量子誤り訂正のブレイクスルーと実用化ロードマップ',
-      category: '先端科学',
-      searchedAt: new Date(Date.now() - 28 * 60 * 1000).toISOString(),
-      hitCount: 98,
-      summaryHint: '表面符号と論理量子ビットの研究動向を初学者〜専門家別に解説',
-    },
-    {
-      id: 'rec-3',
-      query: 'Rust vs Go マイクロサービス選定基準と運用コスト',
-      category: 'ソフトウェア設計',
-      searchedAt: new Date(Date.now() - 44 * 60 * 1000).toISOString(),
-      hitCount: 84,
-      summaryHint: 'メモリ安全性・開発速度・レイテンシベンチマークを検証',
-    },
-    {
-      id: 'rec-4',
-      query: 'ペロブスカイト太陽電池の国内量産化と設置場所の課題',
-      category: 'エネルギー・地域',
-      searchedAt: new Date(Date.now() - 55 * 60 * 1000).toISOString(),
-      hitCount: 71,
-      summaryHint: '公的機関レポートと国内実証拠点マップ情報を統合',
-    },
-    {
-      id: 'rec-5',
-      query: 'EU AI Actの最新規制要件と日本企業への影響',
-      category: '法規制・ガバナンス',
-      searchedAt: new Date(Date.now() - 75 * 60 * 1000).toISOString(),
-      hitCount: 63,
-      summaryHint: 'EU公式条文と企業コンプライアンス指針の書抜を整理',
-    },
-  ],
+  lastRefreshedAt: Date.now(),
+  windowStartedAt: Date.now(),
+  totalSearches: 0,
+  resetCount: 0,
+  bufferEntries: [],
+  items: [...INITIAL_GLOBAL_SEED],
 };
+
+export function getServerPoolStats(): GlobalPoolSummary {
+  return {
+    totalSearches: recentSearchesStore.totalSearches,
+    entryCount: recentSearchesStore.bufferEntries.length,
+    windowStartedAt: new Date(recentSearchesStore.windowStartedAt).toISOString(),
+    nextResetAt: new Date(recentSearchesStore.windowStartedAt + ONE_HOUR_MS).toISOString(),
+    resetCount: recentSearchesStore.resetCount,
+    source: 'server',
+  };
+}
+
+export async function rollupAndResetServerPool(): Promise<{
+  items: RecentSearchEntry[];
+  updatedAt: string;
+  nextRefreshAt: string;
+  poolStats: GlobalPoolSummary;
+}> {
+  const now = Date.now();
+  let trendingExtras: RecentSearchEntry[] = [];
+  try {
+    const res = await fetch('https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=3', {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const hits = Array.isArray(data.hits) ? data.hits : [];
+      trendingExtras = hits
+        .filter((h: any) => Boolean(h?.title))
+        .slice(0, 2)
+        .map((h: any) => ({
+          id: `hn-${h.objectID}`,
+          query: String(h.title),
+          category: '最新技術トレンド',
+          searchedAt: h.created_at || new Date(now - 25 * 60 * 1000).toISOString(),
+          hitCount: Math.max(1, Number(h.points || 40)),
+          summaryHint: '海外一次記事・開発者コミュニティで注目されている最新トピック',
+          mode: 'research' as AppMode,
+        }));
+    }
+  } catch {
+    // ignore lightweight hourly refresh network error
+  }
+
+  const nextRanked = buildHourlyRankingFromBuffer(
+    recentSearchesStore.bufferEntries,
+    [...trendingExtras, ...recentSearchesStore.items, ...INITIAL_GLOBAL_SEED],
+    8
+  );
+
+  // Update ranking & reset accumulated pool for the next 1-hour window
+  recentSearchesStore.items = nextRanked;
+  recentSearchesStore.bufferEntries = [];
+  recentSearchesStore.totalSearches = 0;
+  recentSearchesStore.resetCount += 1;
+  recentSearchesStore.lastRefreshedAt = now;
+  recentSearchesStore.windowStartedAt = now;
+
+  return {
+    items: recentSearchesStore.items.slice(0, 8),
+    updatedAt: new Date(recentSearchesStore.lastRefreshedAt).toISOString(),
+    nextRefreshAt: new Date(recentSearchesStore.windowStartedAt + ONE_HOUR_MS).toISOString(),
+    poolStats: getServerPoolStats(),
+  };
+}
 
 export function recordRecentSearch(
   query: string,
   category: string = 'Web調査',
-  summaryHint: string = '公式サイト・論文ベースの構造化レポートを作成'
-): void {
-  const clean = query.trim();
-  if (!clean) return;
-  const existingIdx = recentSearchesStore.items.findIndex(
-    (it) => it.query.toLowerCase() === clean.toLowerCase()
+  summaryHint: string = '公式サイト・論文ベースの構造化レポートを作成',
+  mode: AppMode = 'research'
+): GlobalPoolSummary {
+  const clean = String(query || '').trim();
+  if (!clean) return getServerPoolStats();
+  const now = Date.now();
+  if (now - recentSearchesStore.windowStartedAt >= ONE_HOUR_MS) {
+    // Synchronously compute ranking from prior buffer and reset before storing new hour's hit
+    recentSearchesStore.items = buildHourlyRankingFromBuffer(
+      recentSearchesStore.bufferEntries,
+      [...recentSearchesStore.items, ...INITIAL_GLOBAL_SEED],
+      8
+    );
+    recentSearchesStore.bufferEntries = [];
+    recentSearchesStore.totalSearches = 0;
+    recentSearchesStore.resetCount += 1;
+    recentSearchesStore.lastRefreshedAt = now;
+    recentSearchesStore.windowStartedAt = now;
+  }
+
+  recentSearchesStore.bufferEntries = upsertPoolBufferEntries(
+    recentSearchesStore.bufferEntries,
+    { query: clean, category, summaryHint, mode, searchedAtMs: now },
+    30
   );
-  const entry: RecentSearchEntry = {
-    id: existingIdx >= 0 ? recentSearchesStore.items[existingIdx].id : `rec-${Date.now()}`,
-    query: clean,
-    category,
-    searchedAt: new Date().toISOString(),
-    hitCount: existingIdx >= 0 ? recentSearchesStore.items[existingIdx].hitCount + 1 : 1,
-    summaryHint,
-  };
-  if (existingIdx >= 0) {
-    recentSearchesStore.items.splice(existingIdx, 1);
-  }
-  recentSearchesStore.items.unshift(entry);
-  if (recentSearchesStore.items.length > 10) {
-    recentSearchesStore.items = recentSearchesStore.items.slice(0, 10);
-  }
+  recentSearchesStore.totalSearches += 1;
+  return getServerPoolStats();
 }
 
 export async function getHourlyRecentSearches(): Promise<{
   items: RecentSearchEntry[];
   updatedAt: string;
   nextRefreshAt: string;
+  poolStats: GlobalPoolSummary;
 }> {
   const now = Date.now();
-  if (
-    recentSearchesStore.lastRefreshedAt === 0 ||
-    now - recentSearchesStore.lastRefreshedAt >= ONE_HOUR_MS
-  ) {
-    recentSearchesStore.lastRefreshedAt = now;
-    // Lightweight hourly background refresh from Hacker News top stories (non-heavy, fast timeout)
-    try {
-      const res = await fetch('https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=3', {
-        signal: AbortSignal.timeout(2000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const hits = Array.isArray(data.hits) ? data.hits : [];
-        for (const h of hits.slice(0, 2)) {
-          if (!h.title) continue;
-          const exists = recentSearchesStore.items.some(
-            (it) => it.query.toLowerCase() === String(h.title).toLowerCase()
-          );
-          if (!exists) {
-            recentSearchesStore.items.push({
-              id: `hn-${h.objectID}`,
-              query: String(h.title),
-              category: '最新技術トレンド',
-              searchedAt: h.created_at || new Date(now - 35 * 60 * 1000).toISOString(),
-              hitCount: Number(h.points || 40),
-              summaryHint: '海外一次記事・開発者コミュニティで注目されている最新トピック',
-            });
-          }
-        }
-        recentSearchesStore.items = recentSearchesStore.items.slice(0, 8);
-      }
-    } catch {
-      // ignore lightweight hourly refresh network error
-    }
+  if (now - recentSearchesStore.windowStartedAt >= ONE_HOUR_MS) {
+    return rollupAndResetServerPool();
   }
 
   return {
-    items: recentSearchesStore.items.slice(0, 7),
+    items: recentSearchesStore.items.slice(0, 8),
     updatedAt: new Date(recentSearchesStore.lastRefreshedAt).toISOString(),
-    nextRefreshAt: new Date(recentSearchesStore.lastRefreshedAt + ONE_HOUR_MS).toISOString(),
+    nextRefreshAt: new Date(recentSearchesStore.windowStartedAt + ONE_HOUR_MS).toISOString(),
+    poolStats: getServerPoolStats(),
   };
 }
 

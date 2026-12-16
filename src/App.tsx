@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AppMode,
@@ -6,6 +7,7 @@ import {
   CanvasItem,
   ClarificationAnswer,
   ClarificationQuestion,
+  GlobalPoolSummary,
   PictureItem,
   PicturesSearchResult,
   RecentSearchEntry,
@@ -13,24 +15,57 @@ import {
   ResearchAppendResponse,
   ResearchReport,
   ResearchStage,
+  SavedCloudNote,
   SearchResultCard,
   SitesSearchResult,
   SupportedLanguageCode,
   ViewType,
   WordsSearchResult,
+  WorkspaceExportTarget,
 } from './types/search';
 import { MOCK_RECENT_SEARCHES } from './data/mockData';
 import {
+  clearPersonalCookieSearches,
   fetchPictureTab,
   fetchRecentSearches,
   generateClarificationQuestions,
   lookupWords,
+  recordPersonalCookieSearch,
   runGuidedResearchStream,
   searchPictures,
   searchSites,
   translateResearchReport,
+  triggerServerRecentRollup,
 } from './utils/geminiClient';
 import { isHourlyCacheExpired, sortCitationsByAuthority } from './utils/researchHelpers';
+import {
+  mergeAndRankPersonalSearches,
+  rankPersonalSearches,
+  sanitizeRecentEntryId,
+} from './utils/recentRanking';
+import {
+  authorizeWorkspaceScopes,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeAuthState,
+} from './firebase';
+import {
+  clearUserCanvasInFirestore,
+  deleteCanvasItemFromFirestore,
+  deleteCloudNoteFromFirestore,
+  deleteUserRecentSearchFromFirestore,
+  fetchGlobalRankingAndPoolFromFirestore,
+  loadUserCanvasItemsFromFirestore,
+  loadUserCloudNotesFromFirestore,
+  loadUserRecentSearchesFromFirestore,
+  recordSearchInFirestorePool,
+  rollupAndResetFirestorePool,
+  saveCloudNoteToFirestore,
+  syncCanvasItemToFirestore,
+  togglePinUserSearchInFirestore,
+  upsertUserProfileToFirestore,
+  upsertUserRecentSearchToFirestore,
+} from './utils/firestoreService';
 import { getUiText } from './utils/i18n';
 import { APP_MODE_CONFIG, APP_MODE_ORDER, cycleAppMode } from './utils/modeConfig';
 import { Header } from './components/Header';
@@ -49,6 +84,11 @@ import { CardSummaryModal } from './components/CardSummaryModal';
 import { VoiceLiveModal } from './components/VoiceLiveModal';
 import { DocumentAnalyzerModal } from './components/DocumentAnalyzerModal';
 import { DeepResearchModal } from './components/DeepResearchModal';
+import {
+  GoogleWorkspaceSaveModal,
+  WorkspaceSaveSource,
+} from './components/GoogleWorkspaceSaveModal';
+import { AccountSyncModal } from './components/AccountSyncModal';
 import { ThemeMode, resolveIsDark } from './utils/theme';
 import { AlertCircle, ArrowLeft, RotateCcw } from 'lucide-react';
 
@@ -136,14 +176,33 @@ export default function App() {
   const [sitesLoading, setSitesLoading] = useState(false);
   const [sitesError, setSitesError] = useState<string | null>(null);
 
-  // Hourly Recent Searches
+  // Hourly Recent Searches (Global Pool + Cookie/Cloud Personal Tabs)
   const [recentSearches, setRecentSearches] = useState<RecentSearchEntry[]>(MOCK_RECENT_SEARCHES);
+  const [personalSearches, setPersonalSearches] = useState<RecentSearchEntry[]>([]);
+  const [recentTab, setRecentTab] = useState<'global' | 'personal'>('global');
+  const [poolStats, setPoolStats] = useState<GlobalPoolSummary | null>(null);
   const [recentUpdatedAt, setRecentUpdatedAt] = useState<string>('');
   const [isRefreshingRecent, setIsRefreshingRecent] = useState(false);
   const lastRecentFetchedAtRef = useRef<number>(0);
   const clarifyAbortRef = useRef<AbortController | null>(null);
   const researchAbortRef = useRef<AbortController | null>(null);
   const didAutoRunUrlQueryRef = useRef(false);
+
+  // Google Sign-In, Cross-Device Cloud Sync & Workspace Exports
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [oauthAccessToken, setOauthAccessToken] = useState<string | null>(null);
+  const [isAuthBusy, setIsAuthBusy] = useState(false);
+  const [cloudNotes, setCloudNotes] = useState<SavedCloudNote[]>([]);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [workspaceSaveState, setWorkspaceSaveState] = useState<{
+    isOpen: boolean;
+    source: WorkspaceSaveSource | null;
+    initialTab: WorkspaceExportTarget;
+  }>({
+    isOpen: false,
+    source: null,
+    initialTab: 'gmail',
+  });
 
   // Optional Location Grounding
   const [useLocation, setUseLocation] = useState(false);
@@ -238,32 +297,365 @@ export default function App() {
     } catch {}
   }, [canvasItems]);
 
-  // Lightweight Hourly Refresh for Recent Searches
+  // Subscribe to Firebase Authentication state
+  useEffect(() => {
+    return subscribeAuthState((u, token) => {
+      setCurrentUser(u);
+      setOauthAccessToken(token);
+      if (!u) {
+        setCloudNotes([]);
+      }
+    });
+  }, []);
+
+  // Load and merge cross-device Firestore data when user signs in
+  useEffect(() => {
+    if (!currentUser?.uid || !currentUser.emailVerified) return;
+    let cancelled = false;
+
+    const syncCloudOnSignIn = async () => {
+      try {
+        await upsertUserProfileToFirestore(currentUser, targetLanguage);
+        const [cloudSearches, cloudCanvas, cloudSavedNotes, firestoreGlobal] = await Promise.all([
+          loadUserRecentSearchesFromFirestore(currentUser.uid).catch(() => []),
+          loadUserCanvasItemsFromFirestore(currentUser.uid).catch(() => []),
+          loadUserCloudNotesFromFirestore(currentUser.uid).catch(() => []),
+          fetchGlobalRankingAndPoolFromFirestore().catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        // Merge cookie searches + cloud searches and backfill cookie-only searches into Firestore
+        setPersonalSearches((prevCookie) => {
+          const merged = mergeAndRankPersonalSearches(prevCookie, cloudSearches, 15);
+          const cloudNorms = new Set(cloudSearches.map((s) => s.query.trim().toLowerCase()));
+          prevCookie
+            .filter((s) => !cloudNorms.has(s.query.trim().toLowerCase()))
+            .slice(0, 6)
+            .forEach((localOnly) => {
+              void upsertUserRecentSearchToFirestore(currentUser.uid, {
+                query: localOnly.query,
+                category: localOnly.category,
+                summaryHint: localOnly.summaryHint,
+                mode: localOnly.mode || 'research',
+                pinned: localOnly.pinned,
+              }).catch(() => {});
+            });
+          return merged;
+        });
+
+        // Merge local canvas items + cross-device cloud canvas items
+        setCanvasItems((prevLocal) => {
+          const localIds = new Set(prevLocal.map((i) => i.id));
+          const localMappedIds = new Set(
+            prevLocal.map((i) => (i.id.startsWith('cv_') ? i.id : sanitizeRecentEntryId(i.id, 'cv')))
+          );
+          const merged = [...prevLocal];
+          for (const cItem of cloudCanvas) {
+            if (!localIds.has(cItem.id) && !localMappedIds.has(cItem.id)) {
+              merged.push(cItem);
+            }
+          }
+          const cloudIds = new Set(cloudCanvas.map((i) => i.id));
+          prevLocal
+            .filter((i) => {
+              const docId = i.id.startsWith('cv_') ? i.id : sanitizeRecentEntryId(i.id, 'cv');
+              return !cloudIds.has(i.id) && !cloudIds.has(docId);
+            })
+            .slice(0, 10)
+            .forEach((localItem) => {
+              void syncCanvasItemToFirestore(currentUser.uid, localItem).catch(() => {});
+            });
+          return merged.sort((a, b) => b.addedAt - a.addedAt);
+        });
+
+        setCloudNotes(cloudSavedNotes);
+
+        if (firestoreGlobal) {
+          if (firestoreGlobal.items.length > 0) {
+            setRecentSearches(firestoreGlobal.items);
+          }
+          if (firestoreGlobal.poolStats) {
+            setPoolStats(firestoreGlobal.poolStats);
+          }
+          if (firestoreGlobal.updatedAt) {
+            setRecentUpdatedAt(firestoreGlobal.updatedAt);
+          }
+        }
+      } catch (err) {
+        console.warn('Cloud sync warning:', err);
+      }
+    };
+
+    void syncCloudOnSignIn();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, targetLanguage]);
+
+  // Lightweight Hourly Refresh for Recent Searches (Server Cookie + Firestore Global Pool)
   const refreshRecentSearches = useCallback(async () => {
     setIsRefreshingRecent(true);
     try {
       const res = await fetchRecentSearches();
-      if (Array.isArray(res.items) && res.items.length > 0) {
-        setRecentSearches(res.items);
+      let resolvedGlobalItems = Array.isArray(res.items) ? res.items : [];
+      let resolvedPoolStats = res.poolStats || null;
+      let resolvedUpdatedAt = res.updatedAt || new Date().toISOString();
+
+      if (Array.isArray(res.personalItems)) {
+        setPersonalSearches((prev) =>
+          mergeAndRankPersonalSearches(res.personalItems || [], prev, 15)
+        );
       }
-      setRecentUpdatedAt(res.updatedAt || new Date().toISOString());
+
+      if (currentUser?.emailVerified) {
+        const fsGlobal = await fetchGlobalRankingAndPoolFromFirestore().catch(() => null);
+        if (fsGlobal) {
+          if (fsGlobal.items.length > 0) {
+            resolvedGlobalItems = fsGlobal.items;
+          }
+          if (fsGlobal.poolStats) {
+            resolvedPoolStats = fsGlobal.poolStats;
+            // Auto-rollup & reset Firestore buffer if 1 hour elapsed and signed in
+            if (
+              fsGlobal.poolStats.totalSearches > 0 &&
+              Date.now() - new Date(fsGlobal.poolStats.windowStartedAt).getTime() >= 60 * 60 * 1000
+            ) {
+              const rolled = await rollupAndResetFirestorePool(
+                currentUser,
+                resolvedGlobalItems
+              ).catch(() => null);
+              if (rolled) {
+                resolvedGlobalItems = rolled.items;
+                resolvedPoolStats = rolled.poolStats;
+                resolvedUpdatedAt = rolled.updatedAt;
+              }
+            }
+          }
+          if (fsGlobal.updatedAt) {
+            resolvedUpdatedAt = fsGlobal.updatedAt;
+          }
+        }
+      }
+
+      if (resolvedGlobalItems.length > 0) {
+        setRecentSearches(resolvedGlobalItems);
+      }
+      if (resolvedPoolStats) {
+        setPoolStats(resolvedPoolStats);
+      }
+      setRecentUpdatedAt(resolvedUpdatedAt);
       lastRecentFetchedAtRef.current = Date.now();
     } catch {
       // Retain existing list gracefully if offline
     } finally {
       setIsRefreshingRecent(false);
     }
-  }, []);
+  }, [currentUser]);
 
   useEffect(() => {
-    refreshRecentSearches();
+    void refreshRecentSearches();
     const timer = setInterval(() => {
       if (isHourlyCacheExpired(lastRecentFetchedAtRef.current)) {
-        refreshRecentSearches();
+        void refreshRecentSearches();
       }
     }, 60_000);
     return () => clearInterval(timer);
   }, [refreshRecentSearches]);
+
+  // Record a search into Cookie + Server Pool + (when signed in) Firestore Pool & Personal Sync
+  const trackSearchActivity = useCallback(
+    async (
+      rawQuery: string,
+      mode: AppMode,
+      summaryHint: string,
+      category: string
+    ) => {
+      const q = rawQuery.trim();
+      if (!q) return;
+
+      try {
+        const cookieRes = await recordPersonalCookieSearch({
+          query: q,
+          category,
+          summaryHint,
+          mode,
+        });
+        if (Array.isArray(cookieRes.personalItems)) {
+          setPersonalSearches((prev) =>
+            mergeAndRankPersonalSearches(cookieRes.personalItems, prev, 15)
+          );
+        }
+        if (cookieRes.poolStats && !currentUser?.emailVerified) {
+          setPoolStats(cookieRes.poolStats);
+        }
+      } catch {
+        // Fallback local update
+      }
+
+      if (currentUser?.uid && currentUser.emailVerified) {
+        try {
+          await Promise.all([
+            recordSearchInFirestorePool(
+              currentUser,
+              { query: q, category, summaryHint, mode },
+              recentSearches
+            ),
+            upsertUserRecentSearchToFirestore(currentUser.uid, {
+              query: q,
+              category,
+              summaryHint,
+              mode,
+            }),
+          ]);
+          const [updatedCloudPersonal, fsGlobal] = await Promise.all([
+            loadUserRecentSearchesFromFirestore(currentUser.uid).catch(() => []),
+            fetchGlobalRankingAndPoolFromFirestore().catch(() => null),
+          ]);
+          if (updatedCloudPersonal.length > 0) {
+            setPersonalSearches((prev) =>
+              mergeAndRankPersonalSearches(prev, updatedCloudPersonal, 15)
+            );
+          }
+          if (fsGlobal?.poolStats) {
+            setPoolStats(fsGlobal.poolStats);
+          }
+          if (fsGlobal?.items && fsGlobal.items.length > 0) {
+            setRecentSearches(fsGlobal.items);
+          }
+        } catch (err) {
+          console.warn('Firestore search sync warning:', err);
+        }
+      }
+    },
+    [currentUser, recentSearches]
+  );
+
+  const handleRollupGlobalNow = async () => {
+    setIsRefreshingRecent(true);
+    try {
+      const srv = await triggerServerRecentRollup();
+      let items = srv.items;
+      let stats = srv.poolStats;
+      let updatedAt = srv.updatedAt;
+
+      if (currentUser?.emailVerified) {
+        const fsRolled = await rollupAndResetFirestorePool(currentUser, srv.items);
+        items = fsRolled.items;
+        stats = fsRolled.poolStats;
+        updatedAt = fsRolled.updatedAt;
+      }
+
+      if (items.length > 0) setRecentSearches(items);
+      setPoolStats(stats);
+      setRecentUpdatedAt(updatedAt);
+    } catch (err) {
+      console.warn('Global rollup warning:', err);
+    } finally {
+      setIsRefreshingRecent(false);
+    }
+  };
+
+  const handleTogglePinSearch = async (entry: RecentSearchEntry) => {
+    const nextPinned = !entry.pinned;
+    setPersonalSearches((prev) =>
+      rankPersonalSearches(
+        prev.map((it) =>
+          it.query.toLowerCase() === entry.query.toLowerCase()
+            ? { ...it, pinned: nextPinned }
+            : it
+        ),
+        15
+      )
+    );
+    if (currentUser?.uid && currentUser.emailVerified) {
+      const entryId = entry.id.startsWith('me_')
+        ? entry.id
+        : sanitizeRecentEntryId(entry.query, 'me');
+      await upsertUserRecentSearchToFirestore(currentUser.uid, {
+        query: entry.query,
+        category: entry.category,
+        summaryHint: entry.summaryHint,
+        mode: entry.mode || 'research',
+        pinned: nextPinned,
+      }).catch(() => togglePinUserSearchInFirestore(currentUser.uid, entryId, nextPinned));
+    }
+  };
+
+  const handleDeletePersonalSearch = async (entry: RecentSearchEntry) => {
+    try {
+      const res = await clearPersonalCookieSearches(entry.query);
+      setPersonalSearches((prev) =>
+        rankPersonalSearches(
+          prev.filter((it) => it.query.toLowerCase() !== entry.query.toLowerCase()),
+          15
+        )
+      );
+      if (Array.isArray(res.personalItems) && !currentUser) {
+        setPersonalSearches(res.personalItems);
+      }
+    } catch {}
+    if (currentUser?.uid && currentUser.emailVerified) {
+      const entryId = entry.id.startsWith('me_')
+        ? entry.id
+        : sanitizeRecentEntryId(entry.query, 'me');
+      await deleteUserRecentSearchFromFirestore(currentUser.uid, entryId).catch(() => {});
+    }
+  };
+
+  const handleClearPersonalSearches = async () => {
+    const currentEntries = [...personalSearches];
+    setPersonalSearches([]);
+    await clearPersonalCookieSearches().catch(() => {});
+    if (currentUser?.uid && currentUser.emailVerified) {
+      await Promise.all(
+        currentEntries.map((entry) => {
+          const entryId = entry.id.startsWith('me_')
+            ? entry.id
+            : sanitizeRecentEntryId(entry.query, 'me');
+          return deleteUserRecentSearchFromFirestore(currentUser.uid, entryId).catch(() => {});
+        })
+      );
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setIsAuthBusy(true);
+    try {
+      const res = await signInWithGoogle();
+      setCurrentUser(res.user);
+      setOauthAccessToken(res.accessToken);
+    } catch (err) {
+      console.warn('Google sign-in skipped/cancelled:', err);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleReauthorizeWorkspaceScopes = async (): Promise<string | null> => {
+    const token = await authorizeWorkspaceScopes();
+    setOauthAccessToken(token);
+    return token;
+  };
+
+  const handleSaveCloudNote = async (note: {
+    title: string;
+    content: string;
+    query: string;
+    exportTarget: WorkspaceExportTarget;
+    externalUrl?: string;
+  }): Promise<SavedCloudNote | null> => {
+    if (!currentUser?.uid || !currentUser.emailVerified) return null;
+    const saved = await saveCloudNoteToFirestore(currentUser.uid, note);
+    setCloudNotes((prev) => [saved, ...prev.filter((n) => n.id !== saved.id)]);
+    return saved;
+  };
+
+  const handleDeleteCloudNote = async (noteId: string) => {
+    setCloudNotes((prev) => prev.filter((n) => n.id !== noteId));
+    if (currentUser?.uid && currentUser.emailVerified) {
+      await deleteCloudNoteFromFirestore(currentUser.uid, noteId).catch(() => {});
+    }
+  };
 
   // Optional Location Toggle
   const handleToggleLocation = () => {
@@ -347,6 +739,7 @@ export default function App() {
       setClarifyQuestions([]);
       setClarifyAnswers({});
       setClarifyNote('');
+      void trackSearchActivity(q, 'research', '多角的なWeb・引用リサーチ', 'Web調査');
 
       try {
         const res = await generateClarificationQuestions(
@@ -369,7 +762,7 @@ export default function App() {
         }
       }
     },
-    [attachedFileContext, targetLanguage]
+    [attachedFileContext, targetLanguage, trackSearchActivity]
   );
 
   // [PICTURES] Run search & add custom "+1 keyword" tab
@@ -383,6 +776,7 @@ export default function App() {
       setPicturesActive(true);
       setPicturesLoading(true);
       setPicturesError(null);
+      void trackSearchActivity(q, 'pictures', 'PICTURES で画像検索・分類', 'PICTURES');
       try {
         const res = await searchPictures(q, langOverride || targetLanguage);
         setPicturesResult(res);
@@ -392,7 +786,7 @@ export default function App() {
         setPicturesLoading(false);
       }
     },
-    [targetLanguage]
+    [targetLanguage, trackSearchActivity]
   );
 
   const handleAddCustomPictureTab = async (addedKeyword: string) => {
@@ -455,6 +849,7 @@ export default function App() {
       setWordsActive(true);
       setWordsLoading(true);
       setWordsError(null);
+      void trackSearchActivity(q, 'words', 'WORDS で意味・用法を調査', 'WORDS');
       try {
         const res = await lookupWords(q, langOverride || targetLanguage);
         setWordsResult(res);
@@ -464,7 +859,7 @@ export default function App() {
         setWordsLoading(false);
       }
     },
-    [targetLanguage]
+    [targetLanguage, trackSearchActivity]
   );
 
   // [SITES] Run Google-style site search
@@ -478,6 +873,7 @@ export default function App() {
       setSitesActive(true);
       setSitesLoading(true);
       setSitesError(null);
+      void trackSearchActivity(q, 'sites', 'SITES で関連ウェブサイトを検索', 'SITES');
       try {
         const res = await searchSites(q, langOverride || targetLanguage);
         setSitesResult(res);
@@ -487,7 +883,7 @@ export default function App() {
         setSitesLoading(false);
       }
     },
-    [targetLanguage]
+    [targetLanguage, trackSearchActivity]
   );
 
   const handleLoadMoreSites = async () => {
@@ -675,25 +1071,26 @@ export default function App() {
     resetSubModesToHome();
   };
 
-  // Action Canvas Handlers
+  // Action Canvas Handlers (Synced to Firestore across devices when signed in)
   const handleSaveReportToCanvas = (report: ResearchReport) => {
     if (canvasItems.some((item) => item.id === report.id)) return;
-    setCanvasItems((prev) => [
-      {
-        id: report.id,
-        title: report.title,
-        source: `調査レポート (${report.citations.length}件の引用元)`,
-        snippet: report.executiveSummary,
-        keyPoints: report.sections.slice(0, 3).map((s) => s.heading),
-        lens: ['all'],
-        tags: [report.query],
-        url: '#',
-        addedAt: Date.now(),
-        itemType: 'report',
-        savedReport: report,
-      },
-      ...prev,
-    ]);
+    const newItem: CanvasItem = {
+      id: report.id,
+      title: report.title,
+      source: `調査レポート (${report.citations.length}件の引用元)`,
+      snippet: report.executiveSummary,
+      keyPoints: report.sections.slice(0, 3).map((s) => s.heading),
+      lens: ['all'],
+      tags: [report.query],
+      url: '#',
+      addedAt: Date.now(),
+      itemType: 'report',
+      savedReport: report,
+    };
+    setCanvasItems((prev) => [newItem, ...prev]);
+    if (currentUser?.uid && currentUser.emailVerified) {
+      void syncCanvasItemToFirestore(currentUser.uid, newItem).catch(() => {});
+    }
   };
 
   const handleSavePictureToCanvas = (pic: PictureItem, queryContext: string) => {
@@ -701,44 +1098,46 @@ export default function App() {
     if (canvasItems.some((item) => item.id === pic.id || (item.imageUrl && item.imageUrl === thumb))) {
       return;
     }
-    setCanvasItems((prev) => [
-      {
-        id: pic.id,
-        title: pic.title,
-        source: pic.sourceTitle || pic.domain,
-        snippet: `${queryContext} の画像（出典: ${pic.domain}）`,
-        keyPoints: [pic.license ? `ライセンス: ${pic.license}` : `掲載元: ${pic.domain}`],
-        lens: ['all'],
-        tags: ['PICTURES', queryContext],
-        url: pic.sourceUrl,
-        imageUrl: pic.imageUrl || thumb,
-        thumbnailUrl: thumb,
-        addedAt: Date.now(),
-        itemType: 'image',
-      },
-      ...prev,
-    ]);
+    const newItem: CanvasItem = {
+      id: pic.id,
+      title: pic.title,
+      source: pic.sourceTitle || pic.domain,
+      snippet: `${queryContext} の画像（出典: ${pic.domain}）`,
+      keyPoints: [pic.license ? `ライセンス: ${pic.license}` : `掲載元: ${pic.domain}`],
+      lens: ['all'],
+      tags: ['PICTURES', queryContext],
+      url: pic.sourceUrl,
+      imageUrl: pic.imageUrl || thumb,
+      thumbnailUrl: thumb,
+      addedAt: Date.now(),
+      itemType: 'image',
+    };
+    setCanvasItems((prev) => [newItem, ...prev]);
+    if (currentUser?.uid && currentUser.emailVerified) {
+      void syncCanvasItemToFirestore(currentUser.uid, newItem).catch(() => {});
+    }
   };
 
   const handleAddToCanvas = (card: DroppedCanvasPayload) => {
     if (canvasItems.some((item) => item.id === card.id)) return;
-    setCanvasItems((prev) => [
-      {
-        id: card.id,
-        title: card.originalTitle || card.title,
-        source: card.source,
-        snippet: card.snippet,
-        keyPoints: card.keyPoints,
-        lens: card.lens,
-        tags: card.tags,
-        url: card.url,
-        imageUrl: card.imageUrl,
-        thumbnailUrl: card.thumbnailUrl,
-        addedAt: Date.now(),
-        itemType: card.itemType || 'card',
-      },
-      ...prev,
-    ]);
+    const newItem: CanvasItem = {
+      id: card.id,
+      title: card.originalTitle || card.title,
+      source: card.source,
+      snippet: card.snippet,
+      keyPoints: card.keyPoints,
+      lens: card.lens,
+      tags: card.tags,
+      url: card.url,
+      imageUrl: card.imageUrl,
+      thumbnailUrl: card.thumbnailUrl,
+      addedAt: Date.now(),
+      itemType: card.itemType || 'card',
+    };
+    setCanvasItems((prev) => [newItem, ...prev]);
+    if (currentUser?.uid && currentUser.emailVerified) {
+      void syncCanvasItemToFirestore(currentUser.uid, newItem).catch(() => {});
+    }
   };
 
   const handleOpenSavedReport = (report: ResearchReport) => {
@@ -752,9 +1151,17 @@ export default function App() {
 
   const handleRemoveFromCanvas = (id: string) => {
     setCanvasItems((prev) => prev.filter((item) => item.id !== id));
+    if (currentUser?.uid && currentUser.emailVerified) {
+      void deleteCanvasItemFromFirestore(currentUser.uid, id).catch(() => {});
+    }
   };
 
-  const handleClearCanvas = () => setCanvasItems([]);
+  const handleClearCanvas = () => {
+    setCanvasItems([]);
+    if (currentUser?.uid && currentUser.emailVerified) {
+      void clearUserCanvasInFirestore(currentUser.uid).catch(() => {});
+    }
+  };
 
   const handleOpenVoiceModal = (mode: 'voice' | 'translate') => {
     setVoiceModalMode(mode);
@@ -843,6 +1250,10 @@ export default function App() {
         onOpenVoiceModal={handleOpenVoiceModal}
         onOpenDocsModal={() => setDocsModalOpen(true)}
         onOpenResearchModal={() => setResearchModalOpen(true)}
+        user={currentUser}
+        isAuthBusy={isAuthBusy}
+        onSignIn={handleGoogleSignIn}
+        onOpenAccountModal={() => setAccountModalOpen(true)}
       />
 
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 py-5 sm:px-6">
@@ -874,7 +1285,26 @@ export default function App() {
                     recentSearches={recentSearches}
                     recentUpdatedAt={recentUpdatedAt}
                     isRefreshingRecent={isRefreshingRecent}
-                    onRefreshRecent={refreshRecentSearches}
+                    onRefreshRecent={() => {
+                      void refreshRecentSearches();
+                    }}
+                    recentTab={recentTab}
+                    onRecentTabChange={setRecentTab}
+                    personalSearches={personalSearches}
+                    poolStats={poolStats}
+                    isSignedIn={Boolean(currentUser?.emailVerified)}
+                    onTogglePinSearch={(entry) => {
+                      void handleTogglePinSearch(entry);
+                    }}
+                    onDeletePersonalSearch={(entry) => {
+                      void handleDeletePersonalSearch(entry);
+                    }}
+                    onClearPersonalSearches={() => {
+                      void handleClearPersonalSearches();
+                    }}
+                    onRollupGlobalNow={() => {
+                      void handleRollupGlobalNow();
+                    }}
                     useLocation={useLocation}
                     onToggleLocation={handleToggleLocation}
                     locationLabel={locationLabel}
@@ -957,6 +1387,13 @@ export default function App() {
                     onAppendResearchPackage={handleAppendResearchPackage}
                     onRunFreshResearch={handleStartGuidedFlow}
                     onBackToHome={handleResetToHome}
+                    onOpenWorkspaceSave={(target) =>
+                      setWorkspaceSaveState({
+                        isOpen: true,
+                        source: { kind: 'report', report: currentReport },
+                        initialTab: target,
+                      })
+                    }
                   />
                 )}
 
@@ -1025,6 +1462,13 @@ export default function App() {
               onDropCard={handleAddToCanvas}
               onOpenSavedReport={handleOpenSavedReport}
               isSearchActive={appMode === 'research' && researchStage !== 'home'}
+              onOpenWorkspaceSave={(target) =>
+                setWorkspaceSaveState({
+                  isOpen: true,
+                  source: { kind: 'canvas', items: canvasItems },
+                  initialTab: target,
+                })
+              }
             />
           </div>
         </div>
@@ -1079,6 +1523,34 @@ export default function App() {
         onClose={() => setResearchModalOpen(false)}
         onAddToCanvas={handleAddToCanvas}
         isItemInCanvas={(id) => canvasItems.some((i) => i.id === id)}
+      />
+
+      <GoogleWorkspaceSaveModal
+        isOpen={workspaceSaveState.isOpen}
+        source={workspaceSaveState.source}
+        initialTab={workspaceSaveState.initialTab}
+        user={currentUser}
+        accessToken={oauthAccessToken}
+        targetLanguage={targetLanguage}
+        onClose={() => setWorkspaceSaveState((prev) => ({ ...prev, isOpen: false }))}
+        onSignIn={handleGoogleSignIn}
+        onReauthorizeScopes={handleReauthorizeWorkspaceScopes}
+        onSaveCloudNote={handleSaveCloudNote}
+      />
+
+      <AccountSyncModal
+        isOpen={accountModalOpen}
+        user={currentUser}
+        targetLanguage={targetLanguage}
+        personalSearches={personalSearches}
+        cloudNotes={cloudNotes}
+        canvasCount={canvasItems.length}
+        onClose={() => setAccountModalOpen(false)}
+        onSignOut={signOutGoogle}
+        onRunSearch={handleSubmitForActiveMode}
+        onTogglePinSearch={handleTogglePinSearch}
+        onDeleteSearch={handleDeletePersonalSearch}
+        onDeleteCloudNote={handleDeleteCloudNote}
       />
     </div>
   );

@@ -19,6 +19,7 @@ import {
   fetchGoogleMapsGrounding,
   getHourlyRecentSearches,
   recordRecentSearch,
+  rollupAndResetServerPool,
   fetchWebImagesForQuery,
   fetchDictionaryAndEncyclopediaGrounding,
   fetchBingRssItems,
@@ -27,6 +28,12 @@ import {
   classifyPicturePoolAcrossTabsWithGemini,
 } from './gemini.ts';
 import { applyGeminiImageJudgments } from '../src/utils/imageRelevance.ts';
+import {
+  normalizeSearchQuery,
+  parseRecentCookiePayload,
+  serializeRecentCookiePayload,
+  upsertPersonalSearchList,
+} from '../src/utils/recentRanking.ts';
 import { cosineSimilarity, similarityToPercent } from '../src/utils/similarity.ts';
 import {
   extractDomain,
@@ -176,8 +183,58 @@ function normalizeClarifyQuestions(rawQuestions: any[]) {
     .filter((q) => q.question.length > 0 && q.options.length > 0);
 }
 
+const PERSONAL_RECENT_COOKIE = 'axovara_recent';
+
+function parseCookieHeader(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    if (key) out[key] = val;
+  }
+  return out;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return fwdProto.split(',')[0]?.trim() === 'https';
+}
+
+function setPersonalRecentCookie(
+  req: Request,
+  res: Response,
+  encodedVal: string,
+  maxAgeSeconds = 30 * 24 * 60 * 60
+) {
+  const https = isHttpsRequest(req);
+  const flags = https
+    ? 'HttpOnly; Secure; SameSite=None; Partitioned'
+    : 'HttpOnly; SameSite=Lax';
+  res.append(
+    'Set-Cookie',
+    `${PERSONAL_RECENT_COOKIE}=${encodedVal}; Path=/; Max-Age=${maxAgeSeconds}; ${flags}`
+  );
+}
+
+function verifyCookieMutationOrigin(req: Request): boolean {
+  if (req.headers['x-requested-with'] === 'AxovaraApp') return true;
+  const origin = String(req.headers.origin || '').trim();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export function createApiApp(): Express {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
 
   // Health check
@@ -1259,13 +1316,95 @@ ${numberedSources}
     }
   });
 
-  // 8. Recent Searches (Lightweight 1-Hour Cache Refresh)
-  app.get('/api/recent-searches', async (_req: Request, res: Response) => {
+  // 8. Recent Searches (Hourly Pool Ranking + Cookie-Based Personal Ranking)
+  app.get('/api/recent-searches', async (req: Request, res: Response) => {
     try {
       const data = await getHourlyRecentSearches();
-      return res.json(data);
+      const cookies = parseCookieHeader(req.headers.cookie);
+      const personalItems = parseRecentCookiePayload(cookies[PERSONAL_RECENT_COOKIE]);
+      return res.json({
+        ...data,
+        personalItems,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Failed to load recent searches' });
+    }
+  });
+
+  app.post('/api/recent-searches/personal', (req: Request, res: Response) => {
+    if (!verifyCookieMutationOrigin(req)) {
+      return res.status(403).json({ error: 'Invalid request origin' });
+    }
+    const {
+      query: rawQuery,
+      category = 'Web調査',
+      summaryHint = '最近の検索履歴より',
+      mode = 'research',
+    } = req.body as {
+      query?: string;
+      category?: string;
+      summaryHint?: string;
+      mode?: 'research' | 'pictures' | 'words' | 'sites';
+    };
+
+    const cleanQuery = String(rawQuery || '').trim().slice(0, 200);
+    if (!cleanQuery) {
+      return res.status(400).json({ error: 'Search query is required' });
+    }
+
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const prevPersonal = parseRecentCookiePayload(cookies[PERSONAL_RECENT_COOKIE]);
+    const nextPersonal = upsertPersonalSearchList(
+      prevPersonal,
+      {
+        query: cleanQuery,
+        category: String(category || 'Web調査').slice(0, 60),
+        summaryHint: String(summaryHint || '').slice(0, 120),
+        mode,
+      },
+      12
+    );
+    setPersonalRecentCookie(req, res, serializeRecentCookiePayload(nextPersonal));
+
+    const poolStats = recordRecentSearch(
+      cleanQuery,
+      String(category || 'Web調査').slice(0, 60),
+      String(summaryHint || '最近の検索履歴より').slice(0, 120),
+      mode
+    );
+
+    return res.json({
+      personalItems: nextPersonal,
+      poolStats,
+    });
+  });
+
+  app.delete('/api/recent-searches/personal', (req: Request, res: Response) => {
+    if (!verifyCookieMutationOrigin(req)) {
+      return res.status(403).json({ error: 'Invalid request origin' });
+    }
+    const targetQuery = String((req.body as { query?: string })?.query || '').trim();
+    if (!targetQuery) {
+      setPersonalRecentCookie(req, res, encodeURIComponent('[]'), 0);
+      return res.json({ personalItems: [] });
+    }
+    const normTarget = normalizeSearchQuery(targetQuery);
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const prevPersonal = parseRecentCookiePayload(cookies[PERSONAL_RECENT_COOKIE]);
+    const nextPersonal = prevPersonal.filter((it) => normalizeSearchQuery(it.query) !== normTarget);
+    setPersonalRecentCookie(req, res, serializeRecentCookiePayload(nextPersonal));
+    return res.json({ personalItems: nextPersonal });
+  });
+
+  app.post('/api/recent-searches/rollup', async (req: Request, res: Response) => {
+    if (!verifyCookieMutationOrigin(req)) {
+      return res.status(403).json({ error: 'Invalid request origin' });
+    }
+    try {
+      const data = await rollupAndResetServerPool();
+      return res.json(data);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Failed to roll up rankings' });
     }
   });
 
@@ -2628,6 +2767,13 @@ ${corpus}
         };
       });
 
+      recordRecentSearch(
+        cleanQuery,
+        'PICTURES 画像検索',
+        `${tabs.length}タブの画像・図解を取得`,
+        'pictures'
+      );
+
       return res.json({
         query: cleanQuery,
         tabs,
@@ -2935,6 +3081,13 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
       if (entries.length === 0) {
         return res.status(502).json({ error: '単語・用語の情報をうまく整理できませんでした。別の言い回しでお試しください。' });
       }
+
+      recordRecentSearch(
+        cleanQuery,
+        'WORDS 用語辞書',
+        entries[0]?.meaning?.slice(0, 80) || '発音記号・意味・例文・引用源を整理',
+        'words'
+      );
 
       return res.json({
         query: cleanQuery,
@@ -3295,6 +3448,13 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
           // Keep clean fallback extracted excerpts
         }
       }
+
+      recordRecentSearch(
+        cleanQuery,
+        'SITES Web検索',
+        `${items.length}件のサイト・抜粋を一覧表示`,
+        'sites'
+      );
 
       return res.json({
         query: cleanQuery,

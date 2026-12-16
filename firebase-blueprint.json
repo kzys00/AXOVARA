@@ -1,0 +1,297 @@
+{
+  "entities": {
+    "GlobalRankingSnapshot": {
+      "title": "GlobalRankingSnapshot",
+      "description": "Hourly global recent search ranking published after rolling up and resetting the Firestore accumulation pool (zero PII).",
+      "type": "object",
+      "properties": {
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest hourly ranking rollup"
+        },
+        "nextRefreshAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds when the next 1-hour rollup and reset is scheduled"
+        },
+        "totalSearchesLastHour": {
+          "type": "number",
+          "description": "Total searches aggregated in the completed 1-hour window"
+        },
+        "resetCount": {
+          "type": "number",
+          "description": "Monotonic counter of completed hourly pool resets"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of authenticated user whose client triggered the atomic hourly rollup"
+        },
+        "items": {
+          "type": "array",
+          "description": "Top ranked search items (max 10 items, zero PII)"
+        }
+      },
+      "required": ["updatedAt", "nextRefreshAtMs", "totalSearchesLastHour", "resetCount", "updatedByUid", "items"]
+    },
+    "GlobalSearchPool": {
+      "title": "GlobalSearchPool",
+      "description": "Temporary Firestore accumulation buffer holding current-hour search counts until the hourly ranking update resets it.",
+      "type": "object",
+      "properties": {
+        "windowStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this accumulation window started or last reset"
+        },
+        "lastUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest accumulated search hit"
+        },
+        "lastWriterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of authenticated user who recorded the search or performed the reset"
+        },
+        "totalSearches": {
+          "type": "number",
+          "description": "Total search events accumulated since last reset"
+        },
+        "resetCount": {
+          "type": "number",
+          "description": "Number of times this accumulation pool has been reset"
+        },
+        "entries": {
+          "type": "array",
+          "description": "Bounded list (max 30) of accumulated query buckets before hourly reset"
+        }
+      },
+      "required": ["windowStartedAt", "lastUpdatedAt", "lastWriterUid", "totalSearches", "resetCount", "entries"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private Google-authenticated user profile and preferences (strictly owner-only access for PII protection).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["ja", "en", "zh", "ko", "es", "fr", "de"],
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "UserRecentSearch": {
+      "title": "UserRecentSearch",
+      "description": "Cross-device synced personal recent search entry for a signed-in Google user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "normalizedQuery": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "summaryHint": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["research", "pictures", "words", "sites"],
+          "maxLength": 20
+        },
+        "hitCount": {
+          "type": "number"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "searchedAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "query", "normalizedQuery", "category", "summaryHint", "mode", "hitCount", "pinned", "searchedAtMs", "createdAt", "updatedAt"]
+    },
+    "UserCanvasItem": {
+      "title": "UserCanvasItem",
+      "description": "Cross-device synced Action Canvas item (reports, web cards, or images) belonging to a signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "snippet": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "keyPoints": {
+          "type": "array"
+        },
+        "tags": {
+          "type": "array"
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["card", "report", "synthesis", "image"],
+          "maxLength": 20
+        },
+        "addedAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "source", "snippet", "keyPoints", "tags", "itemType", "addedAtMs", "createdAt", "updatedAt"]
+    },
+    "UserSavedNote": {
+      "title": "UserSavedNote",
+      "description": "Cross-device synced cloud notes and Workspace export records (Keep backup, Gmail, Google Docs, Google Tasks).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        "query": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "exportTarget": {
+          "type": "string",
+          "enum": ["keep", "gmail", "docs", "tasks", "note"],
+          "maxLength": 20
+        },
+        "externalUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "content", "query", "exportTarget", "externalUrl", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/globalRankings/{rankingId}": {
+      "schema": { "$ref": "#/entities/GlobalRankingSnapshot" },
+      "description": "Hourly updated global recent-search ranking (document ID 'current')."
+    },
+    "/globalSearchPool/{poolId}": {
+      "schema": { "$ref": "#/entities/GlobalSearchPool" },
+      "description": "Accumulation pool storing current-hour searches until reset on hourly ranking update (document ID 'buffer')."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only private profile document for authenticated Google users."
+    },
+    "/users/{userId}/recentSearches/{entryId}": {
+      "schema": { "$ref": "#/entities/UserRecentSearch" },
+      "description": "Owner-only cross-device synced personal search history and pinned searches."
+    },
+    "/users/{userId}/canvasItems/{itemId}": {
+      "schema": { "$ref": "#/entities/UserCanvasItem" },
+      "description": "Owner-only cross-device synced Action Canvas saved items."
+    },
+    "/users/{userId}/savedNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/UserSavedNote" },
+      "description": "Owner-only cloud notes, Google Keep backups, and Workspace export history."
+    }
+  }
+}

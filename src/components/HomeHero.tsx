@@ -4,26 +4,31 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Database,
   FileAudio,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  Globe,
   Loader2,
   MapPin,
   Mic,
   MicOff,
   Microscope,
+  Pin,
   Plus,
   RefreshCw,
   Search,
   Sparkles,
   Trash2,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AppMode,
   AttachedFileItem,
+  GlobalPoolSummary,
   RecentSearchEntry,
   SupportedLanguageCode,
 } from '../types/search';
@@ -53,6 +58,15 @@ interface HomeHeroProps {
   recentUpdatedAt: string;
   isRefreshingRecent: boolean;
   onRefreshRecent: () => void;
+  recentTab: 'global' | 'personal';
+  onRecentTabChange: (tab: 'global' | 'personal') => void;
+  personalSearches: RecentSearchEntry[];
+  poolStats: GlobalPoolSummary | null;
+  isSignedIn: boolean;
+  onTogglePinSearch?: (entry: RecentSearchEntry) => void;
+  onDeletePersonalSearch?: (entry: RecentSearchEntry) => void;
+  onClearPersonalSearches?: () => void;
+  onRollupGlobalNow?: () => void;
   useLocation: boolean;
   onToggleLocation: () => void;
   locationLabel?: string;
@@ -82,6 +96,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: string;
     liveTranscribeFailed: string;
     fileAnalyzeFailed: string;
+    tabGlobal: string;
+    tabPersonal: string;
+    poolAccumulating: string;
+    rollupNowBtn: string;
+    hitsSuffix: string;
+    cookieOnlyBadge: string;
+    cookieCloudBadge: string;
+    personalEmpty: string;
+    pinTitle: string;
+    clearPersonalBtn: string;
   }
 > = {
   ja: {
@@ -99,6 +123,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: '音声の文字起こしに失敗しました。',
     liveTranscribeFailed: 'リアルタイム文字起こしに失敗しました。',
     fileAnalyzeFailed: 'アップロードファイルの解析に失敗しました。',
+    tabGlobal: '世界全体 (1時間更新)',
+    tabPersonal: '自分の検索',
+    poolAccumulating: '集計プール蓄積中:',
+    rollupNowBtn: '今すぐ集計・リセット',
+    hitsSuffix: '回',
+    cookieOnlyBadge: 'クッキー保存中',
+    cookieCloudBadge: 'クッキー＋クラウド同期中',
+    personalEmpty: 'まだ自分の検索履歴がありません。検索するとクッキーに記録され、Googleログインで他のデバイスとも共有されます。',
+    pinTitle: 'ピン留め（他デバイスでも上位表示）',
+    clearPersonalBtn: '履歴を消去',
   },
   en: {
     locale: 'en-US',
@@ -115,6 +149,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: 'Audio transcription failed.',
     liveTranscribeFailed: 'Live transcription failed.',
     fileAnalyzeFailed: 'Failed to analyze uploaded file.',
+    tabGlobal: 'Global (Hourly)',
+    tabPersonal: 'My Searches',
+    poolAccumulating: 'Accumulating pool:',
+    rollupNowBtn: 'Roll up & reset now',
+    hitsSuffix: 'x',
+    cookieOnlyBadge: 'Saved via Cookie',
+    cookieCloudBadge: 'Cookie + Cloud Sync',
+    personalEmpty: 'No personal searches yet. Searches are saved in cookies and synced across devices with Google sign-in.',
+    pinTitle: 'Pin across devices',
+    clearPersonalBtn: 'Clear',
   },
   zh: {
     locale: 'zh-CN',
@@ -131,6 +175,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: '音频转写失败。',
     liveTranscribeFailed: '实时转写失败。',
     fileAnalyzeFailed: '上传文件解析失败。',
+    tabGlobal: '全球热门 (每小时)',
+    tabPersonal: '我的搜索',
+    poolAccumulating: '待汇总数据:',
+    rollupNowBtn: '立即汇总并重置',
+    hitsSuffix: '次',
+    cookieOnlyBadge: 'Cookie 保存中',
+    cookieCloudBadge: 'Cookie＋云端同步',
+    personalEmpty: '暂无个人搜索记录。搜索后将保存到 Cookie，登录 Google 后可跨设备同步。',
+    pinTitle: '置顶主题',
+    clearPersonalBtn: '清除记录',
   },
   ko: {
     locale: 'ko-KR',
@@ -147,6 +201,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: '음성 변환에 실패했습니다.',
     liveTranscribeFailed: '실시간 음성 변환에 실패했습니다.',
     fileAnalyzeFailed: '업로드한 파일 분석에 실패했습니다.',
+    tabGlobal: '전체 인기 (1시간)',
+    tabPersonal: '내 검색 기록',
+    poolAccumulating: '집계 풀 누적:',
+    rollupNowBtn: '지금 집계·초기화',
+    hitsSuffix: '회',
+    cookieOnlyBadge: '쿠키 저장 중',
+    cookieCloudBadge: '쿠키＋클라우드 동기화',
+    personalEmpty: '아직 내 검색 기록이 없습니다. 검색하면 쿠키에 저장되며 Google 로그인 시 다른 기기와 공유됩니다.',
+    pinTitle: '상단 고정',
+    clearPersonalBtn: '기록 삭제',
   },
   es: {
     locale: 'es-ES',
@@ -163,6 +227,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: 'Error al transcribir audio.',
     liveTranscribeFailed: 'Error en transcripción en vivo.',
     fileAnalyzeFailed: 'Error al analizar el archivo.',
+    tabGlobal: 'Global (Cada hora)',
+    tabPersonal: 'Mis búsquedas',
+    poolAccumulating: 'Grupo acumulado:',
+    rollupNowBtn: 'Actualizar y reiniciar',
+    hitsSuffix: 'x',
+    cookieOnlyBadge: 'Guardado en Cookie',
+    cookieCloudBadge: 'Cookie + Sincronización',
+    personalEmpty: 'Sin búsquedas personales aún. Se guardan en cookies y se sincronizan con Google.',
+    pinTitle: 'Fijar búsqueda',
+    clearPersonalBtn: 'Borrar todo',
   },
   fr: {
     locale: 'fr-FR',
@@ -179,6 +253,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: 'Échec de la transcription audio.',
     liveTranscribeFailed: 'Échec de la transcription en direct.',
     fileAnalyzeFailed: 'Échec de l’analyse du fichier.',
+    tabGlobal: 'Global (Horaire)',
+    tabPersonal: 'Mes recherches',
+    poolAccumulating: 'Pool accumulé :',
+    rollupNowBtn: 'Mettre à jour & réinitialiser',
+    hitsSuffix: 'x',
+    cookieOnlyBadge: 'Sauvé par Cookie',
+    cookieCloudBadge: 'Cookie + Synchro Cloud',
+    personalEmpty: 'Aucune recherche personnelle. Enregistrées par cookie et synchronisées via Google.',
+    pinTitle: 'Épingler',
+    clearPersonalBtn: 'Tout effacer',
   },
   de: {
     locale: 'de-DE',
@@ -195,6 +279,16 @@ const HERO_LOCAL_STRINGS: Record<
     transcribeFailed: 'Audiotranskription fehlgeschlagen.',
     liveTranscribeFailed: 'Live-Transkription fehlgeschlagen.',
     fileAnalyzeFailed: 'Dateianalyse fehlgeschlagen.',
+    tabGlobal: 'Global (Stündlich)',
+    tabPersonal: 'Meine Suchen',
+    poolAccumulating: 'Sammelpool:',
+    rollupNowBtn: 'Jetzt aktualisieren & leeren',
+    hitsSuffix: 'x',
+    cookieOnlyBadge: 'Per Cookie gespeichert',
+    cookieCloudBadge: 'Cookie + Cloud-Sync',
+    personalEmpty: 'Noch keine eigenen Suchen. Speicherung per Cookie und geräteübergreifend über Google.',
+    pinTitle: 'Anheften',
+    clearPersonalBtn: 'Alle löschen',
   },
 };
 
@@ -214,6 +308,15 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
   recentUpdatedAt,
   isRefreshingRecent,
   onRefreshRecent,
+  recentTab,
+  onRecentTabChange,
+  personalSearches,
+  poolStats,
+  isSignedIn,
+  onTogglePinSearch,
+  onDeletePersonalSearch,
+  onClearPersonalSearches,
+  onRollupGlobalNow,
   useLocation,
   onToggleLocation,
   locationLabel,
@@ -893,57 +996,212 @@ export const HomeHero: React.FC<HomeHeroProps> = ({
             ))}
           </div>
 
-          {/* Left-Aligned Vertically Stacked Recent Searches (Hourly Auto-Refresh) */}
+          {/* Left-Aligned Recent Searches: Global (1h Firestore/Server Rollup+Reset) & Personal (Cookie + Cloud Sync) */}
           <div className="pt-3 text-left">
             <div className={`p-4 rounded-2xl ${modeCfg.cardSurface} border ${modeCfg.cardBorder} space-y-3 transition-colors duration-300`}>
-              <div className={`flex items-center justify-between gap-2 pb-2 border-b ${modeCfg.cardBorder}`}>
-                <div className="flex items-center gap-2">
+              <div className={`flex items-center justify-between gap-2 pb-2.5 border-b ${modeCfg.cardBorder} flex-wrap`}>
+                <div className="flex items-center gap-2 flex-wrap">
                   <Clock className={`w-4 h-4 ${modeCfg.accentText} shrink-0`} />
                   <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
                     {ui.recentSearchesTitle}
                   </h2>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span className="tabular-nums">
-                    {ui.recentSearchesSubtitle}
-                    {recentUpdatedAt ? ` · ${formatTimeLabel(recentUpdatedAt)}` : ''}
-                  </span>
+
+                {/* Global vs Personal Ranking Switcher */}
+                <div
+                  role="tablist"
+                  aria-label={ui.recentSearchesTitle}
+                  className={`inline-flex items-center gap-1 p-1 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder}`}
+                >
                   <button
                     type="button"
-                    onClick={onRefreshRecent}
-                    disabled={isRefreshingRecent}
-                    aria-label={heroTxt.refreshNow}
-                    className={`p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 ${modeCfg.accentText} transition-colors cursor-pointer`}
-                    title={heroTxt.refreshNow}
+                    role="tab"
+                    aria-selected={recentTab === 'global'}
+                    onClick={() => onRecentTabChange('global')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      recentTab === 'global'
+                        ? `${modeCfg.accentBg} text-white shadow-sm`
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
                   >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${isRefreshingRecent ? 'animate-spin' : ''}`}
-                    />
+                    <Globe className="w-3 h-3" />
+                    <span>{heroTxt.tabGlobal}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={recentTab === 'personal'}
+                    onClick={() => onRecentTabChange('personal')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      recentTab === 'personal'
+                        ? `${modeCfg.accentBg} text-white shadow-sm`
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <UserIcon className="w-3 h-3" />
+                    <span>
+                      {heroTxt.tabPersonal}
+                      {personalSearches.length > 0 ? ` (${personalSearches.length})` : ''}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              <ul className={`divide-y ${modeCfg.cardBorder}`}>
-                {recentSearches.map((entry, idx) => (
-                  <li key={entry.id}>
-                    <button
-                      type="button"
-                      onClick={() => onStartFlow(entry.query)}
-                      className="w-full py-2.5 text-left flex items-start justify-between gap-3 group hover:bg-black/5 dark:hover:bg-white/5 px-2 -mx-2 rounded-lg transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className={`text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 transition-colors truncate`}>
-                          {idx + 1}. {entry.query}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {entry.category} · {entry.summaryHint}
-                        </div>
-                      </div>
-                      <ArrowRight className={`w-3.5 h-3.5 ${modeCfg.accentText} opacity-60 group-hover:opacity-100 shrink-0 mt-1 transition-opacity`} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {recentTab === 'global' ? (
+                <>
+                  {/* Global Pool Accumulation & Hourly Reset Status Subbar */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <Database className={`w-3 h-3 ${modeCfg.accentText}`} />
+                        <span>
+                          {heroTxt.poolAccumulating}{' '}
+                          <strong className="tabular-nums text-slate-700 dark:text-slate-200">
+                            {poolStats?.totalSearches ?? 0}
+                            {heroTxt.filesCountSuffix}
+                          </strong>
+                        </span>
+                      </span>
+                      <span className="tabular-nums">
+                        · {ui.recentSearchesSubtitle}
+                        {recentUpdatedAt ? ` (${formatTimeLabel(recentUpdatedAt)})` : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {onRollupGlobalNow && (
+                        <button
+                          type="button"
+                          onClick={onRollupGlobalNow}
+                          disabled={isRefreshingRecent}
+                          className={`px-2 py-1 rounded-md ${modeCfg.cardMutedSurface} hover:bg-black/5 dark:hover:bg-white/10 border ${modeCfg.cardBorder} text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer disabled:opacity-50`}
+                        >
+                          {heroTxt.rollupNowBtn}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onRefreshRecent}
+                        disabled={isRefreshingRecent}
+                        aria-label={heroTxt.refreshNow}
+                        className={`p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-slate-500 ${modeCfg.accentText} transition-colors cursor-pointer`}
+                        title={heroTxt.refreshNow}
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${isRefreshingRecent ? 'animate-spin' : ''}`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  <ul className={`divide-y ${modeCfg.cardBorder}`}>
+                    {recentSearches.map((entry, idx) => (
+                      <li key={entry.id}>
+                        <button
+                          type="button"
+                          onClick={() => onStartFlow(entry.query)}
+                          className="w-full py-2.5 text-left flex items-start justify-between gap-3 group hover:bg-black/5 dark:hover:bg-white/5 px-2 -mx-2 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 transition-colors truncate">
+                              {idx + 1}. {entry.query}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {entry.category} · {entry.hitCount}
+                              {heroTxt.hitsSuffix} · {entry.summaryHint}
+                            </div>
+                          </div>
+                          <ArrowRight
+                            className={`w-3.5 h-3.5 ${modeCfg.accentText} opacity-60 group-hover:opacity-100 shrink-0 mt-1 transition-opacity`}
+                          />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <>
+                  {/* Personal Cookie + Cloud Sync Subbar */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-medium">
+                      {isSignedIn ? heroTxt.cookieCloudBadge : heroTxt.cookieOnlyBadge}
+                    </span>
+                    {personalSearches.length > 0 && onClearPersonalSearches && (
+                      <button
+                        type="button"
+                        onClick={onClearPersonalSearches}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-slate-500 hover:text-rose-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>{heroTxt.clearPersonalBtn}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {personalSearches.length === 0 ? (
+                    <div className={`py-6 px-3 text-center rounded-xl ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} text-xs text-slate-500 dark:text-slate-400 leading-relaxed`}>
+                      {heroTxt.personalEmpty}
+                    </div>
+                  ) : (
+                    <ul className={`divide-y ${modeCfg.cardBorder}`}>
+                      {personalSearches.map((entry, idx) => (
+                        <li
+                          key={entry.id}
+                          className="py-2 flex items-center justify-between gap-2 group"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onStartFlow(entry.query)}
+                            className="flex-1 min-w-0 text-left hover:bg-black/5 dark:hover:bg-white/5 px-2 py-1 -mx-2 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {entry.pinned && (
+                                <Pin className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {idx + 1}. {entry.query}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {entry.category} · {entry.hitCount}
+                              {heroTxt.hitsSuffix}
+                              {entry.summaryHint ? ` · ${entry.summaryHint}` : ''}
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            {isSignedIn && onTogglePinSearch && (
+                              <button
+                                type="button"
+                                onClick={() => onTogglePinSearch(entry)}
+                                title={heroTxt.pinTitle}
+                                aria-label={`${heroTxt.pinTitle}: ${entry.query}`}
+                                className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                                  entry.pinned
+                                    ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-600'
+                                    : `${modeCfg.cardBorder} text-slate-400 hover:text-amber-500`
+                                }`}
+                              >
+                                <Pin className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {onDeletePersonalSearch && (
+                              <button
+                                type="button"
+                                onClick={() => onDeletePersonalSearch(entry)}
+                                aria-label={entry.query}
+                                className="p-1.5 rounded-md text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>

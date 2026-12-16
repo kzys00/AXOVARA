@@ -1,0 +1,322 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // 3. Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    function isValidGlobalRanking(data) {
+      return data.keys().hasAll([
+          'updatedAt', 'nextRefreshAtMs', 'totalSearchesLastHour', 'resetCount', 'updatedByUid', 'items'
+        ])
+        && data.keys().hasOnly([
+          'updatedAt', 'nextRefreshAtMs', 'totalSearchesLastHour', 'resetCount', 'updatedByUid', 'items'
+        ])
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time
+        && data.nextRefreshAtMs is int
+        && data.nextRefreshAtMs >= 0
+        && data.totalSearchesLastHour is int
+        && data.totalSearchesLastHour >= 0
+        && data.resetCount is int
+        && data.resetCount >= 0
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.items is list
+        && data.items.size() <= 10
+        && (data.items.size() == 0 || data.items[0] is map);
+    }
+
+    function isValidGlobalSearchPool(data) {
+      return data.keys().hasAll([
+          'windowStartedAt', 'lastUpdatedAt', 'lastWriterUid', 'totalSearches', 'resetCount', 'entries'
+        ])
+        && data.keys().hasOnly([
+          'windowStartedAt', 'lastUpdatedAt', 'lastWriterUid', 'totalSearches', 'resetCount', 'entries'
+        ])
+        && data.windowStartedAt is timestamp
+        && data.lastUpdatedAt is timestamp
+        && data.lastUpdatedAt == request.time
+        && isValidId(data.lastWriterUid)
+        && data.lastWriterUid == request.auth.uid
+        && data.totalSearches is int
+        && data.totalSearches >= 0
+        && data.resetCount is int
+        && data.resetCount >= 0
+        && data.entries is list
+        && data.entries.size() <= 30
+        && (data.entries.size() == 0 || data.entries[0] is map);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'preferredLanguage', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'preferredLanguage', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isBoundedString(data.displayName, 0, 120)
+        && isBoundedString(data.email, 3, 200)
+        && (!('photoURL' in data) || isBoundedString(data.photoURL, 0, 500))
+        && data.preferredLanguage in ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserRecentSearch(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'query', 'normalizedQuery', 'category', 'summaryHint',
+          'mode', 'hitCount', 'pinned', 'searchedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'query', 'normalizedQuery', 'category', 'summaryHint',
+          'mode', 'hitCount', 'pinned', 'searchedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.query, 1, 300)
+        && isBoundedString(data.normalizedQuery, 1, 300)
+        && isBoundedString(data.category, 0, 80)
+        && isBoundedString(data.summaryHint, 0, 300)
+        && data.mode in ['research', 'pictures', 'words', 'sites']
+        && data.hitCount is int
+        && data.hitCount >= 1
+        && data.hitCount <= 100000
+        && data.pinned is bool
+        && data.searchedAtMs is int
+        && data.searchedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserCanvasItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'source', 'snippet', 'keyPoints', 'tags',
+          'itemType', 'addedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'source', 'snippet', 'keyPoints', 'tags',
+          'url', 'imageUrl', 'thumbnailUrl', 'itemType', 'addedAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.title, 1, 300)
+        && isBoundedString(data.source, 0, 200)
+        && isBoundedString(data.snippet, 0, 1500)
+        && isValidStringList(data.keyPoints, 10)
+        && isValidStringList(data.tags, 10)
+        && (!('url' in data) || isBoundedString(data.url, 0, 1000))
+        && (!('imageUrl' in data) || isBoundedString(data.imageUrl, 0, 1000))
+        && (!('thumbnailUrl' in data) || isBoundedString(data.thumbnailUrl, 0, 1000))
+        && data.itemType in ['card', 'report', 'synthesis', 'image']
+        && data.addedAtMs is int
+        && data.addedAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserSavedNote(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'content', 'query', 'exportTarget', 'externalUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'content', 'query', 'exportTarget', 'externalUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.title, 1, 250)
+        && isBoundedString(data.content, 1, 10000)
+        && isBoundedString(data.query, 0, 300)
+        && data.exportTarget in ['keep', 'gmail', 'docs', 'tasks', 'note']
+        && isBoundedString(data.externalUrl, 0, 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // 4. Connection Health Check Document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // 5. Hourly Global Ranking Snapshot (Public Single-Doc Get, Atomic Reset Rollup Only)
+    match /globalRankings/{rankingId} {
+      allow get: if isValidId(rankingId) && rankingId == 'current';
+      allow list: if false;
+      allow create, update: if isVerifiedSignedIn()
+        && isValidId(rankingId)
+        && rankingId == 'current'
+        && isValidGlobalRanking(incoming())
+        && existsAfter(/databases/$(database)/documents/globalSearchPool/buffer)
+        && getAfter(/databases/$(database)/documents/globalSearchPool/buffer).data.windowStartedAt == request.time
+        && getAfter(/databases/$(database)/documents/globalSearchPool/buffer).data.entries.size() == 0
+        && incoming().resetCount == getAfter(/databases/$(database)/documents/globalSearchPool/buffer).data.resetCount;
+      allow delete: if false;
+    }
+
+    // 6. Global Hourly Search Accumulation Buffer (Accumulate Searches, Reset on Hourly Ranking Update)
+    match /globalSearchPool/{poolId} {
+      allow get: if isValidId(poolId) && poolId == 'buffer';
+      allow list: if false;
+      allow create: if isVerifiedSignedIn()
+        && isValidId(poolId)
+        && poolId == 'buffer'
+        && isValidGlobalSearchPool(incoming())
+        && incoming().windowStartedAt == request.time
+        && incoming().resetCount == 0;
+      allow update: if isVerifiedSignedIn()
+        && isValidId(poolId)
+        && poolId == 'buffer'
+        && isValidGlobalSearchPool(incoming())
+        && (
+          // Action A: Accumulate a search hit (windowStartedAt & resetCount stay immutable)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastUpdatedAt', 'lastWriterUid', 'totalSearches', 'entries'])
+            && incoming().windowStartedAt == existing().windowStartedAt
+            && incoming().resetCount == existing().resetCount
+            && incoming().totalSearches >= existing().totalSearches
+          )
+          ||
+          // Action B: Atomic Hourly Ranking Update + Buffer Reset
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'windowStartedAt', 'lastUpdatedAt', 'lastWriterUid', 'totalSearches', 'resetCount', 'entries'
+            ])
+            && incoming().windowStartedAt == request.time
+            && incoming().totalSearches == 0
+            && incoming().entries.size() == 0
+            && incoming().resetCount == existing().resetCount + 1
+            && existsAfter(/databases/$(database)/documents/globalRankings/current)
+            && getAfter(/databases/$(database)/documents/globalRankings/current).data.updatedAt == request.time
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 7. Owner-Only Private User Profile & Cross-Device Sync Collections (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoURL', 'preferredLanguage', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /recentSearches/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidUserRecentSearch(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidUserRecentSearch(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'query', 'normalizedQuery', 'category', 'summaryHint', 'mode',
+            'hitCount', 'pinned', 'searchedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      }
+
+      match /canvasItems/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(itemId)
+          && isOwner(userId)
+          && isValidUserCanvasItem(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(itemId)
+          && isOwner(userId)
+          && isValidUserCanvasItem(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'source', 'snippet', 'keyPoints', 'tags',
+            'url', 'imageUrl', 'thumbnailUrl', 'itemType', 'addedAtMs', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+
+      match /savedNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(noteId)
+          && isOwner(userId)
+          && isValidUserSavedNote(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(noteId)
+          && isOwner(userId)
+          && isValidUserSavedNote(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'content', 'query', 'exportTarget', 'externalUrl', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+      }
+    }
+  }
+}

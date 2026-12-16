@@ -222,6 +222,40 @@ export interface RecentSearchEntry {
   searchedAt: string;
   hitCount: number;
   summaryHint: string;
+  mode?: AppMode;
+  pinned?: boolean;
+}
+
+export interface PoolBufferEntry {
+  normalizedQuery: string;
+  query: string;
+  category: string;
+  summaryHint: string;
+  mode: AppMode;
+  count: number;
+  lastSearchedAtMs: number;
+}
+
+export interface GlobalPoolSummary {
+  totalSearches: number;
+  entryCount: number;
+  windowStartedAt: string;
+  nextResetAt: string;
+  resetCount: number;
+  source: 'firestore' | 'server';
+}
+
+export type WorkspaceExportTarget = 'keep' | 'gmail' | 'docs' | 'tasks' | 'note';
+
+export interface SavedCloudNote {
+  id: string;
+  title: string;
+  content: string;
+  query: string;
+  exportTarget: WorkspaceExportTarget;
+  externalUrl: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 export interface CanvasItem {

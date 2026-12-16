@@ -5,6 +5,7 @@ import {
   ResearchReport,
   SearchResultCard,
   SupportedLanguageCode,
+  WorkspaceExportTarget,
 } from '../types/search';
 import {
   buildCanvasMarkdown,
@@ -26,9 +27,12 @@ import {
   ExternalLink,
   FileText,
   Image as ImageIcon,
+  ListTodo,
   Loader2,
+  Mail,
   Pin,
   Sparkles,
+  StickyNote,
   Trash2,
   X,
 } from 'lucide-react';
@@ -48,6 +52,7 @@ interface ActionCanvasProps {
   onDropCard: (card: DroppedCanvasPayload) => void;
   onOpenSavedReport: (report: ResearchReport) => void;
   isSearchActive?: boolean;
+  onOpenWorkspaceSave?: (target: WorkspaceExportTarget) => void;
 }
 
 export const ActionCanvas: React.FC<ActionCanvasProps> = ({
@@ -59,6 +64,7 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
   onDropCard,
   onOpenSavedReport,
   isSearchActive = false,
+  onOpenWorkspaceSave,
 }) => {
   const ui = getUiText(targetLanguage);
   const modeCfg = APP_MODE_CONFIG[appMode];
@@ -385,6 +391,51 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
             <span>{ui.canvasExportPdf}</span>
           </button>
         </div>
+
+        {onOpenWorkspaceSave && (
+          <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={() => onOpenWorkspaceSave('gmail')}
+              className={`py-1.5 px-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer`}
+              title="Gmail"
+            >
+              <Mail className="w-3 h-3 text-rose-500 shrink-0" />
+              <span className="truncate">Gmail</span>
+            </button>
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={() => onOpenWorkspaceSave('keep')}
+              className={`py-1.5 px-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer`}
+              title="Google Keep"
+            >
+              <StickyNote className="w-3 h-3 text-amber-500 shrink-0" />
+              <span className="truncate">Keep</span>
+            </button>
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={() => onOpenWorkspaceSave('docs')}
+              className={`py-1.5 px-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer`}
+              title="Google Docs"
+            >
+              <FileText className="w-3 h-3 text-indigo-500 shrink-0" />
+              <span className="truncate">Docs</span>
+            </button>
+            <button
+              type="button"
+              disabled={items.length === 0}
+              onClick={() => onOpenWorkspaceSave('tasks')}
+              className={`py-1.5 px-1.5 rounded-lg ${modeCfg.cardSurface} border ${modeCfg.cardBorder} hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer`}
+              title="Google Tasks"
+            >
+              <ListTodo className="w-3 h-3 text-emerald-500 shrink-0" />
+              <span className="truncate">ToDo</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* MODAL: Unified Synthesized Summary Report */}
@@ -428,7 +479,20 @@ export const ActionCanvas: React.FC<ActionCanvasProps> = ({
                 <span>Copy</span>
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {onOpenWorkspaceSave && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSynthesizedReport(null);
+                      onOpenWorkspaceSave('gmail');
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Gmail / Keep / Docs</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadSynthesizedMd}
