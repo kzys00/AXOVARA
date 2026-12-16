@@ -37,6 +37,10 @@ export interface PictureItem {
   sourceTitle: string;
   sourceUrl: string;
   domain: string;
+  sourceDescription?: string;
+  caption?: string;
+  relevanceScore?: number;
+  relevanceReason?: string;
   width?: number;
   height?: number;
   license?: string;

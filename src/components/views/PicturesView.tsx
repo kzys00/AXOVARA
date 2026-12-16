@@ -213,9 +213,9 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
 
             <form
               onSubmit={handleAddTabSubmit}
-              className={`flex items-center gap-2 pt-2 border-t ${modeCfg.cardBorder}`}
+              className={`flex flex-wrap items-center gap-2 pt-2 border-t ${modeCfg.cardBorder}`}
             >
-              <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <span className="text-xs text-slate-500 dark:text-slate-400 max-w-full truncate">
                 {result.query} {ui.picturesAddTabPrefix}
               </span>
               <input
@@ -223,7 +223,7 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
                 value={customSuffix}
                 onChange={(e) => setCustomSuffix(e.target.value)}
                 placeholder={ui.picturesAddTabPlaceholder}
-                className={`flex-1 max-w-xs px-3 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-rose-500`}
+                className={`min-w-[140px] flex-1 sm:max-w-xs px-3 py-1.5 rounded-lg ${modeCfg.cardMutedSurface} border ${modeCfg.cardBorder} text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-rose-500`}
               />
               <button
                 type="submit"
@@ -290,10 +290,12 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
 
                           <div className="p-2.5 space-y-2">
                             <div className="space-y-0.5">
-                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                                {pic.domain}
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate" title={pic.sourceTitle || pic.domain}>
+                                {pic.sourceTitle && pic.sourceTitle !== pic.domain
+                                  ? `${pic.sourceTitle} · ${pic.domain}`
+                                  : pic.domain}
                               </div>
-                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 line-clamp-1" title={pic.title}>
                                 {pic.title}
                               </div>
                             </div>
@@ -376,10 +378,18 @@ export const PicturesView: React.FC<PicturesViewProps> = ({
                 <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
                   {lightboxPic.title}
                 </h3>
-                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
-                  {lightboxPic.domain}
+                <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                  {lightboxPic.sourceTitle || lightboxPic.domain}
+                  {lightboxPic.sourceTitle && lightboxPic.sourceTitle !== lightboxPic.domain
+                    ? ` · ${lightboxPic.domain}`
+                    : ''}
                   {lightboxPic.license ? ` · ${lightboxPic.license}` : ''}
                 </p>
+                {lightboxPic.relevanceReason && (
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300 truncate mt-0.5">
+                    {lightboxPic.relevanceReason}
+                  </p>
+                )}
               </div>
               <button
                 type="button"

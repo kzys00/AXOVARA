@@ -22,7 +22,11 @@ import {
   fetchWebImagesForQuery,
   fetchDictionaryAndEncyclopediaGrounding,
   fetchBingRssItems,
+  selectRelevantVisualPagesWithGemini,
+  filterAndRankImagesWithGemini,
+  classifyPicturePoolAcrossTabsWithGemini,
 } from './gemini.ts';
+import { applyGeminiImageJudgments } from '../src/utils/imageRelevance.ts';
 import { cosineSimilarity, similarityToPercent } from '../src/utils/similarity.ts';
 import {
   extractDomain,
@@ -1864,48 +1868,67 @@ ${fileSummary ? `【添付資料の要約】: ${String(fileSummary).slice(0, 120
       const [pageExtracts, webImagesFallback] = await Promise.all([
         Promise.all(
           topSources.map(async (src) => {
-            const { plainText, imageUrls } = await fetchPageDetailsAndFigures(src.url);
+            const { plainText, pageTitle, pageDescription, imageUrls } = await fetchPageDetailsAndFigures(src.url);
             return {
               src,
               plainText: plainText || src.snippet,
+              pageTitle: pageTitle || src.title,
+              pageDescription: pageDescription || src.snippet,
               imageUrls,
             };
           })
         ),
-        fetchWebImagesForQuery(cleanQuery, targetLanguage, 6).catch(() => [] as PictureItem[]),
+        fetchWebImagesForQuery(cleanQuery, targetLanguage, 14).catch(() => [] as PictureItem[]),
       ]);
 
-      const collectedFigures: ReportFigure[] = [];
-      const seenFigureUrls = new Set<string>();
-      for (const entry of pageExtracts) {
-        if (collectedFigures.length >= 4) break;
-        const fig = entry.imageUrls[0];
-        if (fig && !seenFigureUrls.has(fig.imageUrl)) {
-          seenFigureUrls.add(fig.imageUrl);
-          collectedFigures.push({
-            id: `fig-${collectedFigures.length + 1}`,
+      const candidateFigurePool: PictureItem[] = [];
+      const seenPoolUrls = new Set<string>();
+      pageExtracts.forEach((entry, sIdx) => {
+        for (let fIdx = 0; fIdx < Math.min(3, entry.imageUrls.length); fIdx++) {
+          const fig = entry.imageUrls[fIdx];
+          const norm = fig.imageUrl.trim().toLowerCase();
+          if (seenPoolUrls.has(norm)) continue;
+          seenPoolUrls.add(norm);
+          candidateFigurePool.push({
+            id: `rf-page-${sIdx}-${fIdx}`,
+            title:
+              fig.caption ||
+              (fig.alt && fig.alt.length > 4 && fig.alt !== '記事アイキャッチ・図版' && fig.alt !== 'Web資料内の図版'
+                ? fig.alt
+                : `${entry.pageTitle} の解説図版`),
             imageUrl: fig.imageUrl,
-            caption: fig.alt && fig.alt.length > 4 ? fig.alt : `${entry.src.title} の解説図版`,
-            sourceTitle: entry.src.title,
+            thumbnailUrl: fig.imageUrl,
+            sourceTitle: entry.pageTitle,
             sourceUrl: entry.src.url,
-            fallbackDiagramType: collectedFigures.length % 2 === 0 ? 'architecture' : 'process',
+            domain: entry.src.domain,
+            sourceDescription: entry.pageDescription,
+            caption: fig.caption || fig.alt,
           });
         }
-      }
+      });
       for (const img of webImagesFallback) {
-        if (collectedFigures.length >= 4) break;
-        if (!seenFigureUrls.has(img.imageUrl)) {
-          seenFigureUrls.add(img.imageUrl);
-          collectedFigures.push({
-            id: `fig-${collectedFigures.length + 1}`,
-            imageUrl: img.thumbnailUrl || img.imageUrl,
-            caption: img.title || `${cleanQuery} に関する図版・写真`,
-            sourceTitle: img.sourceTitle || img.domain,
-            sourceUrl: img.sourceUrl || img.imageUrl,
-            fallbackDiagramType: collectedFigures.length % 2 === 0 ? 'architecture' : 'process',
-          });
-        }
+        const norm = img.imageUrl.trim().toLowerCase();
+        if (seenPoolUrls.has(norm)) continue;
+        seenPoolUrls.add(norm);
+        candidateFigurePool.push(img);
       }
+
+      const curatedReportPictures = await filterAndRankImagesWithGemini({
+        query: cleanQuery,
+        targetLanguage,
+        images: candidateFigurePool,
+        maxResults: 4,
+        minScore: 55,
+      });
+
+      const collectedFigures: ReportFigure[] = curatedReportPictures.map((img, idx) => ({
+        id: `fig-${idx + 1}`,
+        imageUrl: img.imageUrl || img.thumbnailUrl,
+        caption: img.title || `${cleanQuery} に関する図版・写真`,
+        sourceTitle: img.sourceTitle || img.domain,
+        sourceUrl: img.sourceUrl || img.imageUrl,
+        fallbackDiagramType: idx % 2 === 0 ? 'architecture' : 'process',
+      }));
 
       const sourceCorpus = pageExtracts
         .map(
@@ -2316,7 +2339,7 @@ ${corpus}
     }
   });
 
-  // 14. AXOVARA [PICTURES]: Search images with "+1 keyword" sub-tabs & bilingual high-volume retrieval
+  // 14. AXOVARA [PICTURES]: Search images with "+1 keyword" sub-tabs, source-page analysis & Gemini classification
   app.post('/api/pictures', async (req: Request, res: Response) => {
     const { query = '', targetLanguage = 'ja' } = req.body as {
       query?: string;
@@ -2365,7 +2388,7 @@ ${corpus}
           ? withTimeout(
               ai.models.generateContent({
                 model: 'gemini-4-hydrogen',
-                contents: `Search the web using googleSearch for high-quality photos, diagrams, illustrations, and visual pages about "${cleanQuery}".`,
+                contents: `Search the web using googleSearch for authoritative visual pages, official photo galleries, encyclopedia articles, and diagram/infographic pages specifically about "${cleanQuery}".`,
                 config: {
                   thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
                   tools: [{ googleSearch: {} }],
@@ -2379,7 +2402,16 @@ ${corpus}
             })
           : Promise.resolve(null);
 
-      const [tabPlan, gsPagesRes] = await Promise.all([planPromise, gsPagesPromise]);
+      const bingBasePromise = Promise.all([
+        fetchBingRssItems(cleanQuery, 1, targetLanguage).catch(() => []),
+        fetchBingRssItems(cleanQuery, 11, targetLanguage).catch(() => []),
+      ]).then(([a, b]) => [...a, ...b]);
+
+      const [tabPlan, gsPagesRes, bingBasePages] = await Promise.all([
+        planPromise,
+        gsPagesPromise,
+        bingBasePromise,
+      ]);
 
       if (tabPlan?.text) {
         const parsed = parseJsonFromText<{
@@ -2413,11 +2445,11 @@ ${corpus}
         englishAddedWords = ['overview', 'diagram', 'architecture', 'history', 'latest'];
       }
 
-      const groundedPages: { url: string; title: string }[] = [];
+      const rawVisualPages: { url: string; title: string; snippet?: string }[] = [];
       if (gsPagesRes) {
         const chunks = (gsPagesRes.candidates?.[0]?.groundingMetadata?.groundingChunks || []) as any[];
         const resolved = await Promise.all(
-          chunks.filter((c) => c.web?.uri).slice(0, 10).map(async (c) => {
+          chunks.filter((c) => c.web?.uri).slice(0, 12).map(async (c) => {
             const realUrl = (await resolveRealUrl(c.web.uri)) || c.web.uri;
             if (!isSafeExternalUrl(realUrl) || isGoogleSearchOrRedirectUrl(realUrl)) return null;
             return {
@@ -2427,11 +2459,24 @@ ${corpus}
           })
         );
         for (const pg of resolved) {
-          if (pg && !groundedPages.some((g) => g.url === pg.url)) {
-            groundedPages.push(pg);
+          if (pg && !rawVisualPages.some((g) => g.url === pg.url)) {
+            rawVisualPages.push(pg);
           }
         }
       }
+      for (const b of bingBasePages) {
+        if (!rawVisualPages.some((g) => g.url === b.url)) {
+          rawVisualPages.push({ url: b.url, title: b.title, snippet: b.snippet });
+        }
+      }
+
+      // Analyze hosting page titles & snippets via Gemini BEFORE scraping images
+      const verifiedVisualPages = await selectRelevantVisualPagesWithGemini({
+        query: cleanQuery,
+        addedKeywords: addedWords,
+        pages: rawVisualPages,
+        maxPages: 12,
+      });
 
       const tabSpecs = [
         {
@@ -2440,8 +2485,8 @@ ${corpus}
           query: cleanQuery,
           label: cleanQuery,
           englishQuery: englishBaseQuery,
-          limit: 32,
-          candidatePages: groundedPages,
+          limit: 34,
+          candidatePages: verifiedVisualPages,
         },
         ...addedWords.map((word, idx) => {
           const engWord = englishAddedWords[idx] || '';
@@ -2454,49 +2499,134 @@ ${corpus}
             label: `${cleanQuery} ${word}`,
             englishQuery: engCombined,
             limit: 24,
-            candidatePages: groundedPages.slice(0, 4),
+            candidatePages: verifiedVisualPages.slice(0, 5),
           };
         }),
       ];
 
-      const tabs: PictureTabGroup[] = await Promise.all(
-        tabSpecs.map(async (spec) => {
-          const images = await fetchWebImagesForQuery(spec.query, targetLanguage, spec.limit, {
-            page: 1,
-            englishQuery: spec.englishQuery,
-            candidatePages: spec.candidatePages,
-          });
+      const rawTabsImages: PictureItem[][] = new Array(tabSpecs.length).fill([]);
+      // Wave 0: Fetch base tab in full mode (scraped Gemini-verified pages + Wikipedia + Commons + Openverse)
+      rawTabsImages[0] = await fetchWebImagesForQuery(tabSpecs[0].query, targetLanguage, tabSpecs[0].limit, {
+        page: 1,
+        englishQuery: tabSpecs[0].englishQuery,
+        addedKeyword: tabSpecs[0].addedKeyword,
+        candidatePages: tabSpecs[0].candidatePages,
+        mode: 'full',
+      });
+
+      // Waves 1 & 2: Fetch specialized sub-tabs in gentle waves of 3 with focused mode to avoid Wikimedia 429 bursts
+      for (let start = 1; start < tabSpecs.length; start += 3) {
+        const wave = tabSpecs.slice(start, start + 3);
+        const waveRes = await Promise.all(
+          wave.map((spec) =>
+            fetchWebImagesForQuery(spec.query, targetLanguage, spec.limit, {
+              page: 1,
+              englishQuery: spec.englishQuery,
+              addedKeyword: spec.addedKeyword,
+              candidatePages: spec.candidatePages,
+              mode: 'focused',
+            })
+          )
+        );
+        waveRes.forEach((imgs, offset) => {
+          rawTabsImages[start + offset] = imgs;
+        });
+      }
+
+      // Build unified deduplicated candidate pool preserving original tab affinity
+      const pooledImages: PictureItem[] = [];
+      const seenPoolUrl = new Set<string>();
+      const directPoolByTab = new Map<string, PictureItem[]>();
+
+      rawTabsImages.forEach((imgs, idx) => {
+        const spec = tabSpecs[idx];
+        directPoolByTab.set(spec.id, imgs);
+        for (const im of imgs) {
+          const norm = im.imageUrl.trim().toLowerCase();
+          if (!seenPoolUrl.has(norm)) {
+            seenPoolUrl.add(norm);
+            pooledImages.push(im);
+          }
+        }
+      });
+
+      // Classify & filter images across all tabs with Gemini by analyzing hosting page names + image context
+      const judgments = await classifyPicturePoolAcrossTabsWithGemini({
+        baseQuery: cleanQuery,
+        englishBaseQuery,
+        tabs: tabSpecs.map((s) => ({ id: s.id, addedKeyword: s.addedKeyword, query: s.query })),
+        poolImages: pooledImages,
+        targetLanguage,
+      });
+
+      const baseTabImages = applyGeminiImageJudgments(pooledImages, judgments, {
+        query: cleanQuery,
+        extraMatchQuery: englishBaseQuery,
+        targetTabId: 'tab-base',
+        minScore: 48,
+        maxResults: 32,
+      });
+
+      const tabs: PictureTabGroup[] = tabSpecs.map((spec) => {
+        if (spec.id === 'tab-base') {
           return {
             id: spec.id,
             label: spec.label,
             addedKeyword: spec.addedKeyword,
             query: spec.query,
-            images,
+            images: baseTabImages,
             page: 1,
             hasMore: true,
           };
-        })
-      );
+        }
 
-      // Supplement sparse secondary tabs cleanly if base tab succeeded
-      const baseImages = tabs[0]?.images || [];
-      for (let i = 1; i < tabs.length; i++) {
-        if (tabs[i].images.length < 6 && baseImages.length > 0) {
-          const existing = new Set(tabs[i].images.map((im) => im.imageUrl.toLowerCase()));
-          const offset = (i * 4) % baseImages.length;
-          const rotated = [...baseImages.slice(offset), ...baseImages.slice(0, offset)];
-          for (const bImg of rotated) {
-            if (tabs[i].images.length >= 16) break;
-            if (!existing.has(bImg.imageUrl.toLowerCase())) {
-              existing.add(bImg.imageUrl.toLowerCase());
-              tabs[i].images.push({
+        const directList = directPoolByTab.get(spec.id) || [];
+        const combinedForTab = [...directList];
+        const seenComb = new Set(combinedForTab.map((c) => c.imageUrl.trim().toLowerCase()));
+        for (const p of pooledImages) {
+          const norm = p.imageUrl.trim().toLowerCase();
+          if (!seenComb.has(norm)) {
+            seenComb.add(norm);
+            combinedForTab.push(p);
+          }
+        }
+
+        let curatedTabImages = applyGeminiImageJudgments(combinedForTab, judgments, {
+          query: cleanQuery,
+          addedKeyword: spec.addedKeyword,
+          extraMatchQuery: spec.englishQuery || englishBaseQuery,
+          targetTabId: spec.id,
+          minScore: 48,
+          maxResults: 26,
+        });
+
+        // If a specialized sub-tab still has < 6 items, supplement ONLY with high-relevance (>=68) base images
+        if (curatedTabImages.length < 6 && baseTabImages.length > 0) {
+          const existing = new Set(curatedTabImages.map((im) => im.imageUrl.trim().toLowerCase()));
+          const highRelevanceBase = baseTabImages.filter((b) => (b.relevanceScore ?? 60) >= 68);
+          for (const bImg of highRelevanceBase) {
+            if (curatedTabImages.length >= 10) break;
+            const norm = bImg.imageUrl.trim().toLowerCase();
+            if (!existing.has(norm)) {
+              existing.add(norm);
+              curatedTabImages.push({
                 ...bImg,
-                id: `${bImg.id}-sup-${i}`,
+                id: `${bImg.id}-rel-${spec.id}`,
               });
             }
           }
         }
-      }
+
+        return {
+          id: spec.id,
+          label: spec.label,
+          addedKeyword: spec.addedKeyword,
+          query: spec.query,
+          images: curatedTabImages,
+          page: 1,
+          hasMore: true,
+        };
+      });
 
       return res.json({
         query: cleanQuery,
@@ -2534,52 +2664,78 @@ ${corpus}
 
     try {
       let englishQuery = '';
-      if (hasGeminiKey() && /[^\x00-\x7F]/.test(combinedQuery)) {
-        try {
-          const trRes = await withTimeout(
-            generateContentWithFallback({
-              primaryModel: 'gemini-3.5-flash-lite',
-              contents: `Translate the image search query "${combinedQuery}" into a concise natural English image-search phrase (max 5 words). Return only JSON {"englishQuery": "..."}.`,
-              config: {
-                responseMimeType: 'application/json',
-                responseSchema: {
-                  type: Type.OBJECT,
-                  properties: { englishQuery: { type: Type.STRING } },
-                  required: ['englishQuery'],
+      const trPromise =
+        hasGeminiKey() && /[^\x00-\x7F]/.test(combinedQuery)
+          ? withTimeout(
+              generateContentWithFallback({
+                primaryModel: 'gemini-3.5-flash-lite',
+                contents: `Translate the image search query "${combinedQuery}" into a concise natural English image-search phrase (max 5 words). Return only JSON {"englishQuery": "..."}.`,
+                config: {
+                  responseMimeType: 'application/json',
+                  responseSchema: {
+                    type: Type.OBJECT,
+                    properties: { englishQuery: { type: Type.STRING } },
+                    required: ['englishQuery'],
+                  },
                 },
-              },
-            }),
-            3200,
-            'Pictures tab english translation'
-          );
-          const parsed = parseJsonFromText<{ englishQuery?: string }>(trRes.text || '');
-          if (parsed?.englishQuery) englishQuery = String(parsed.englishQuery).trim();
-        } catch {}
+              }),
+              3200,
+              'Pictures tab english translation'
+            ).catch(() => null)
+          : Promise.resolve(null);
+
+      const bingTabPromise = fetchBingRssItems(combinedQuery, (pageNum - 1) * 10 + 1, targetLanguage).catch(
+        () => []
+      );
+
+      const [trRes, bingTabPages] = await Promise.all([trPromise, bingTabPromise]);
+      if (trRes?.text) {
+        const parsed = parseJsonFromText<{ englishQuery?: string }>(trRes.text);
+        if (parsed?.englishQuery) englishQuery = String(parsed.englishQuery).trim();
       }
 
-      const safeExcludes = Array.isArray(excludeUrls) ? excludeUrls.slice(0, 200) : [];
-      let images = await fetchWebImagesForQuery(combinedQuery, targetLanguage, 28, {
-        page: pageNum,
-        englishQuery,
-        excludeUrls: safeExcludes,
+      const verifiedTabPages = await selectRelevantVisualPagesWithGemini({
+        query: cleanBase,
+        addedKeywords: cleanAdded ? [cleanAdded] : undefined,
+        pages: bingTabPages.map((b) => ({ url: b.url, title: b.title, snippet: b.snippet })),
+        maxPages: 8,
       });
 
-      if (images.length < 8 && cleanAdded) {
-        const extraExcludes = [...safeExcludes, ...images.map((i) => i.imageUrl)];
-        const extra = await fetchWebImagesForQuery(cleanBase, targetLanguage, 20, {
+      const safeExcludes = Array.isArray(excludeUrls) ? excludeUrls.slice(0, 200) : [];
+      const rawPool = await fetchWebImagesForQuery(combinedQuery, targetLanguage, 36, {
+        page: pageNum,
+        englishQuery,
+        addedKeyword: cleanAdded,
+        excludeUrls: safeExcludes,
+        candidatePages: verifiedTabPages,
+      });
+
+      if (rawPool.length < 12 && cleanAdded) {
+        const extraExcludes = [...safeExcludes, ...rawPool.map((i) => i.imageUrl)];
+        const extra = await fetchWebImagesForQuery(cleanBase, targetLanguage, 22, {
           page: pageNum,
           englishQuery: englishQuery ? englishQuery.split(' ').slice(0, -1).join(' ') : '',
+          addedKeyword: cleanAdded,
           excludeUrls: extraExcludes,
         });
-        const seen = new Set(images.map((img) => img.imageUrl.toLowerCase()));
+        const seen = new Set(rawPool.map((img) => img.imageUrl.trim().toLowerCase()));
         for (const item of extra) {
-          if (images.length >= 24) break;
-          if (!seen.has(item.imageUrl.toLowerCase())) {
-            seen.add(item.imageUrl.toLowerCase());
-            images.push(item);
+          if (!seen.has(item.imageUrl.trim().toLowerCase())) {
+            seen.add(item.imageUrl.trim().toLowerCase());
+            rawPool.push(item);
           }
         }
       }
+
+      const images = await filterAndRankImagesWithGemini({
+        query: cleanBase,
+        addedKeyword: cleanAdded || undefined,
+        englishQuery,
+        targetLanguage,
+        images: rawPool,
+        maxResults: 26,
+        minScore: 48,
+      });
 
       const tab: PictureTabGroup = {
         id: `tab-custom-${Date.now()}`,
@@ -3198,7 +3354,7 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
           24000,
           'Research append Google Search'
         ),
-        fetchWebImagesForQuery(cleanFollowUp, targetLanguage, 2).catch(() => [] as PictureItem[]),
+        fetchWebImagesForQuery(cleanFollowUp, targetLanguage, 8).catch(() => [] as PictureItem[]),
       ]);
 
       const groundingChunks =
@@ -3246,7 +3402,9 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
             'Append page fetch'
           ).catch(() => ({
             plainText: '',
-            imageUrls: [] as { imageUrl: string; alt: string }[],
+            pageTitle: '',
+            pageDescription: '',
+            imageUrls: [] as { imageUrl: string; alt: string; caption?: string }[],
           }))
         )
       );
@@ -3269,7 +3427,7 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
           lowerUrl.includes('docs.');
         return {
           id: `cit-append-${Date.now()}-${idx}`,
-          title: src.title,
+          title: det.pageTitle || src.title,
           url: src.url,
           domain: src.domain,
           sourceCategory: isPaper ? 'paper' : isOfficial ? 'official' : 'benchmark',
@@ -3282,33 +3440,53 @@ ${sourceContext || '一般的な確立された言語・辞書知識および参
         };
       });
 
-      const pageFigures: ReportFigure[] = [];
+      const appendFigurePool: PictureItem[] = [];
+      const seenAppendImg = new Set<string>();
       for (let i = 0; i < topSources.length; i++) {
-        for (const img of fetchedDetails[i].imageUrls || []) {
-          if (pageFigures.length >= 2) break;
-          pageFigures.push({
-            id: `fig-append-${Date.now()}-${pageFigures.length}`,
+        const det = fetchedDetails[i];
+        const pTitle = det.pageTitle || topSources[i].title;
+        const pDesc = det.pageDescription || '';
+        for (let j = 0; j < Math.min(2, (det.imageUrls || []).length); j++) {
+          const img = det.imageUrls[j];
+          const norm = img.imageUrl.trim().toLowerCase();
+          if (seenAppendImg.has(norm)) continue;
+          seenAppendImg.add(norm);
+          appendFigurePool.push({
+            id: `fig-append-pool-${i}-${j}`,
+            title: img.caption || img.alt || `${cleanFollowUp} (${topSources[i].domain})`,
             imageUrl: img.imageUrl,
-            caption: img.alt || `${cleanFollowUp} (${topSources[i].domain})`,
-            sourceTitle: topSources[i].title,
+            thumbnailUrl: img.imageUrl,
+            sourceTitle: pTitle,
             sourceUrl: topSources[i].url,
-            fallbackDiagramType: 'process',
+            domain: topSources[i].domain,
+            sourceDescription: pDesc,
+            caption: img.caption || img.alt,
           });
         }
       }
       for (const wi of webImages) {
-        if (pageFigures.length >= 2) break;
-        if (!pageFigures.some((f) => f.imageUrl === wi.imageUrl)) {
-          pageFigures.push({
-            id: `fig-append-web-${Date.now()}-${pageFigures.length}`,
-            imageUrl: wi.imageUrl,
-            caption: wi.title || cleanFollowUp,
-            sourceTitle: wi.sourceTitle || wi.domain,
-            sourceUrl: wi.sourceUrl,
-            fallbackDiagramType: 'architecture',
-          });
-        }
+        const norm = wi.imageUrl.trim().toLowerCase();
+        if (seenAppendImg.has(norm)) continue;
+        seenAppendImg.add(norm);
+        appendFigurePool.push(wi);
       }
+
+      const curatedAppendFigs = await filterAndRankImagesWithGemini({
+        query: cleanFollowUp,
+        targetLanguage,
+        images: appendFigurePool,
+        maxResults: 2,
+        minScore: 55,
+      });
+
+      const pageFigures: ReportFigure[] = curatedAppendFigs.map((img, idx) => ({
+        id: `fig-append-${Date.now()}-${idx}`,
+        imageUrl: img.imageUrl,
+        caption: img.title || cleanFollowUp,
+        sourceTitle: img.sourceTitle || img.domain,
+        sourceUrl: img.sourceUrl || img.imageUrl,
+        fallbackDiagramType: idx === 0 ? 'process' : 'architecture',
+      }));
 
       const sourcePromptNotes = citations
         .map((c, idx) => `[${idx + 1}] ${c.title} (${c.url})\n抜粋: ${c.excerpt}`)

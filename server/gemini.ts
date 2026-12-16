@@ -1,6 +1,12 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import { extractDomain, isGoogleSearchOrRedirectUrl, isSafeExternalUrl } from '../src/utils/linkUtils.ts';
+import {
+  applyGeminiImageJudgments,
+  computeHeuristicImageRelevance,
+  isNoisyImageUrlOrLabel,
+  type GeminiImageJudgment,
+} from '../src/utils/imageRelevance.ts';
 import type {
   MapPlaceLink,
   PictureItem,
@@ -149,20 +155,22 @@ export async function resolveRealUrl(rawUrl: string): Promise<string | null> {
 }
 
 /**
- * Safely fetches plain text body AND candidate diagrams/figures from a public webpage.
+ * Safely fetches plain text body, hosting page title/description, AND candidate diagrams/figures from a public webpage.
  */
 export async function fetchPageDetailsAndFigures(
   rawUrl: string,
   maxImages: number = 10
 ): Promise<{
   plainText: string;
-  imageUrls: { imageUrl: string; alt: string }[];
+  pageTitle: string;
+  pageDescription: string;
+  imageUrls: { imageUrl: string; alt: string; caption?: string }[];
 }> {
   if (!isSafeExternalUrl(rawUrl) || isGoogleSearchOrRedirectUrl(rawUrl)) {
-    return { plainText: '', imageUrls: [] };
+    return { plainText: '', pageTitle: '', pageDescription: '', imageUrls: [] };
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), 2600);
   try {
     const res = await fetch(rawUrl, {
       method: 'GET',
@@ -176,43 +184,43 @@ export async function fetchPageDetailsAndFigures(
       },
     });
     clearTimeout(timer);
-    if (!res.ok) return { plainText: '', imageUrls: [] };
-    if (!isSafeExternalUrl(res.url)) return { plainText: '', imageUrls: [] };
+    if (!res.ok) return { plainText: '', pageTitle: '', pageDescription: '', imageUrls: [] };
+    if (!isSafeExternalUrl(res.url)) return { plainText: '', pageTitle: '', pageDescription: '', imageUrls: [] };
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('text/html') && !contentType.includes('text/plain')) {
-      return { plainText: '', imageUrls: [] };
+      return { plainText: '', pageTitle: '', pageDescription: '', imageUrls: [] };
     }
 
     const raw = (await res.text()).slice(0, 180000);
-    const imageUrls: { imageUrl: string; alt: string }[] = [];
+    const decodeHtmlText = (s: string) =>
+      s
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const ogTitleMatch =
+      raw.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i) ||
+      raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i);
+    const htmlTitleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const pageTitle = decodeHtmlText(htmlTitleMatch?.[1] || ogTitleMatch?.[1] || '').slice(0, 160);
+
+    const descMatch =
+      raw.match(/<meta[^>]+(?:name|property)=["'](?:og:description|description)["'][^>]+content=["']([^"']+)["']/i) ||
+      raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["'](?:og:description|description)["']/i);
+    const pageDescription = decodeHtmlText(descMatch?.[1] || '').slice(0, 260);
+
+    const imageUrls: { imageUrl: string; alt: string; caption?: string }[] = [];
     const seenImg = new Set<string>();
     const imgLimit = Math.max(1, Math.min(20, maxImages));
 
-    const blockedImgPatterns = [
-      'favicon',
-      'logo',
-      'avatar',
-      'icon',
-      'badge',
-      'pixel',
-      'sprite',
-      'spacer',
-      '1x1',
-      'blank.',
-      'spinner',
-      'loading',
-      'gravatar',
-      'emoji',
-      'doubleclick',
-      'adsystem',
-      'analytics',
-      '.svg',
-      '.ico',
-      '.gif',
-    ];
-
-    const tryAddImg = (candidate: string, alt: string) => {
+    const tryAddImg = (candidate: string, alt: string, caption?: string) => {
       if (imageUrls.length >= imgLimit) return;
       const cleanedCandidate = candidate.replace(/&amp;/g, '&').trim();
       if (!cleanedCandidate || cleanedCandidate.startsWith('data:')) return;
@@ -222,46 +230,61 @@ export async function fetchPageDetailsAndFigures(
         if (
           !isSafeExternalUrl(resolved) ||
           seenImg.has(lower) ||
-          blockedImgPatterns.some((pat) => lower.includes(pat))
+          isNoisyImageUrlOrLabel(resolved, caption || '', alt)
         ) {
           return;
         }
         seenImg.add(lower);
-        imageUrls.push({ imageUrl: resolved, alt: alt.trim() });
+        imageUrls.push({
+          imageUrl: resolved,
+          alt: decodeHtmlText(alt).slice(0, 180),
+          caption: caption ? decodeHtmlText(caption).slice(0, 200) : undefined,
+        });
       } catch {
         // ignore invalid image URL
       }
     };
 
-    // Extract og:image & twitter:image (handle both attribute orders)
-    const metaImgPatterns = [
-      /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image(?::src)?)["'][^>]+content=["']([^"']+)["']/gi,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image(?::src)?)["']/gi,
-    ];
-    for (const pat of metaImgPatterns) {
-      let m;
-      while ((m = pat.exec(raw)) !== null && imageUrls.length < imgLimit) {
-        if (m[1]) tryAddImg(m[1], '記事アイキャッチ・図版');
-      }
+    // 1. Extract <figure> blocks first because they pair <img> directly with <figcaption>
+    const figureRegex = /<figure\b[^>]*>([\s\S]{0,4000}?)<\/figure>/gi;
+    let figMatch;
+    while ((figMatch = figureRegex.exec(raw)) !== null && imageUrls.length < imgLimit) {
+      const block = figMatch[1];
+      const figcaptionMatch = block.match(/<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/i);
+      const figCaption = figcaptionMatch ? decodeHtmlText(figcaptionMatch[1]) : '';
+      const imgTag = block.match(/<img\b[^>]*>/i)?.[0];
+      if (!imgTag) continue;
+      const altMatch = imgTag.match(/\balt=["']([^"']*)["']/i);
+      const titleMatch = imgTag.match(/\btitle=["']([^"']*)["']/i);
+      const dataSrc =
+        imgTag.match(/\bdata-original=["']([^"']+)["']/i)?.[1] ||
+        imgTag.match(/\bdata-lazy-src=["']([^"']+)["']/i)?.[1] ||
+        imgTag.match(/\bdata-src=["']([^"']+)["']/i)?.[1];
+      const directSrc = imgTag.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+      const chosen = dataSrc || directSrc || '';
+      if (!chosen || chosen.startsWith('data:')) continue;
+      tryAddImg(chosen, altMatch?.[1] || titleMatch?.[1] || figCaption || '', figCaption || titleMatch?.[1]);
     }
 
-    // Extract <img> candidates (src, data-src, data-lazy-src, data-original, srcset)
+    // 2. Extract <img> candidates (src, data-src, data-lazy-src, data-original, srcset)
     const imgRegex = /<img\b[^>]*>/gi;
     let imgMatch;
     while ((imgMatch = imgRegex.exec(raw)) !== null && imageUrls.length < imgLimit) {
       const tag = imgMatch[0];
-      // Skip explicit tiny tracking pixels by width/height attributes
+      if (/aria-hidden=["']true["']/i.test(tag)) continue;
+      // Skip explicit tiny tracking pixels or UI icons by width/height attributes
       const widthMatch = tag.match(/\bwidth=["']?(\d+)/i);
       const heightMatch = tag.match(/\bheight=["']?(\d+)/i);
       if (
-        (widthMatch && Number(widthMatch[1]) > 0 && Number(widthMatch[1]) < 64) ||
-        (heightMatch && Number(heightMatch[1]) > 0 && Number(heightMatch[1]) < 64)
+        (widthMatch && Number(widthMatch[1]) > 0 && Number(widthMatch[1]) < 72) ||
+        (heightMatch && Number(heightMatch[1]) > 0 && Number(heightMatch[1]) < 72)
       ) {
         continue;
       }
 
       const altMatch = tag.match(/\balt=["']([^"']*)["']/i);
-      const alt = altMatch?.[1] || 'Web資料内の図版';
+      const titleMatch = tag.match(/\btitle=["']([^"']*)["']/i);
+      const alt = altMatch?.[1] || titleMatch?.[1] || '';
 
       const dataSrc =
         tag.match(/\bdata-original=["']([^"']+)["']/i)?.[1] ||
@@ -281,7 +304,19 @@ export async function fetchPageDetailsAndFigures(
         }
       }
       if (!chosen || chosen.startsWith('data:')) continue;
-      tryAddImg(chosen, alt);
+      tryAddImg(chosen, alt, titleMatch?.[1]);
+    }
+
+    // 3. Fallback to og:image / twitter:image only after body figures/images so topic figures rank first
+    const metaImgPatterns = [
+      /<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image(?::src)?)["'][^>]+content=["']([^"']+)["']/gi,
+      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image|twitter:image(?::src)?)["']/gi,
+    ];
+    for (const pat of metaImgPatterns) {
+      let m;
+      while ((m = pat.exec(raw)) !== null && imageUrls.length < imgLimit) {
+        if (m[1]) tryAddImg(m[1], pageTitle || '記事アイキャッチ・図版', pageDescription);
+      }
     }
 
     const cleaned = raw
@@ -303,11 +338,13 @@ export async function fetchPageDetailsAndFigures(
 
     return {
       plainText: cleaned.slice(0, 4000),
+      pageTitle,
+      pageDescription,
       imageUrls,
     };
   } catch {
     clearTimeout(timer);
-    return { plainText: '', imageUrls: [] };
+    return { plainText: '', pageTitle: '', pageDescription: '', imageUrls: [] };
   }
 }
 
@@ -385,42 +422,58 @@ export async function fetchBingRssItems(
       // Empirically verified: cc=JP&setlang=ja avoids Taiwan IP bias while mkt=ja-JP returns 0 items.
       localeParam = 'cc=JP&setlang=ja';
     }
-    const url = `https://www.bing.com/search?q=${encodeURIComponent(clean)}&format=rss&first=${Math.max(1, firstOffset)}&${localeParam}`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(3200),
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'application/rss+xml, application/xml, text/xml',
-      },
-    });
-    if (!res.ok) return [];
-    const xml = await res.text();
-    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
-    let match;
-    while ((match = itemRegex.exec(xml)) !== null) {
-      const block = match[1];
-      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
-      const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
-      const descMatch = block.match(/<description>([\s\S]*?)<\/description>/i);
-      const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : '';
-      if (!rawLink || !isSafeExternalUrl(rawLink) || isGoogleSearchOrRedirectUrl(rawLink)) {
-        continue;
-      }
-      const dom = extractDomain(rawLink);
-      if (dom.includes('bing.com')) continue;
-      const title = titleMatch ? decodeXmlEntities(titleMatch[1]) : dom;
-      const snippet = descMatch ? decodeXmlEntities(descMatch[1]) : `${title} (${dom}) に関するWeb情報ページ。`;
-      if (!title) continue;
-      items.push({
-        title,
-        url: rawLink,
-        domain: dom,
-        source: dom,
-        snippet,
-        year: '2026',
-        sourceType: classifyUrlAuthority(dom),
+    const fetchRssWithParam = async (locParam: string): Promise<DirectWebSource[]> => {
+      const parsed: DirectWebSource[] = [];
+      const url = `https://www.bing.com/search?q=${encodeURIComponent(clean)}&format=rss&first=${Math.max(1, firstOffset)}&${locParam}`;
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(3200),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'application/rss+xml, application/xml, text/xml',
+        },
       });
+      if (!res.ok) return parsed;
+      const xml = await res.text();
+      const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+      let match;
+      while ((match = itemRegex.exec(xml)) !== null) {
+        const block = match[1];
+        const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+        const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+        const descMatch = block.match(/<description>([\s\S]*?)<\/description>/i);
+        const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : '';
+        if (!rawLink || !isSafeExternalUrl(rawLink) || isGoogleSearchOrRedirectUrl(rawLink)) {
+          continue;
+        }
+        const dom = extractDomain(rawLink);
+        if (dom.includes('bing.com')) continue;
+        if ((lang === 'ja' || hasKana) && (dom.endsWith('.tw') || dom.endsWith('.hk') || dom.endsWith('.cn'))) {
+          continue;
+        }
+        const title = titleMatch ? decodeXmlEntities(titleMatch[1]) : dom;
+        const snippet = descMatch ? decodeXmlEntities(descMatch[1]) : `${title} (${dom}) に関するWeb情報ページ。`;
+        if (!title) continue;
+        parsed.push({
+          title,
+          url: rawLink,
+          domain: dom,
+          source: dom,
+          snippet,
+          year: '2026',
+          sourceType: classifyUrlAuthority(dom),
+        });
+      }
+      return parsed;
+    };
+
+    const initialItems = await fetchRssWithParam(localeParam);
+    if (initialItems.length > 0) {
+      items.push(...initialItems);
+    } else if (localeParam === 'cc=JP&setlang=ja') {
+      // Some katakana/scientific queries return 0 items under cc=JP; retry cleanly with setlang=ja
+      const retryItems = await fetchRssWithParam('setlang=ja');
+      items.push(...retryItems);
     }
   } catch {
     // ignore Bing RSS failure
@@ -1315,7 +1368,8 @@ export async function getHourlyRecentSearches(): Promise<{
 /**
  * Fetches verified public web images for a query across Openverse, Wikimedia Commons,
  * Wikipedia PageImages & Embedded Article Images, plus scraped web pages (Bing RSS / Google Search Grounding).
- * Supports bilingual expansion (`englishQuery`) and pagination (`page`, `excludeUrls`).
+ * Captures hosting page title (`sourceTitle`), page description (`sourceDescription`), and figure captions,
+ * pre-filtering clutter and ranking a larger candidate pool by relevance.
  */
 export async function fetchWebImagesForQuery(
   query: string,
@@ -1324,41 +1378,45 @@ export async function fetchWebImagesForQuery(
   options?: {
     page?: number;
     englishQuery?: string;
+    addedKeyword?: string;
     excludeUrls?: string[];
-    candidatePages?: { url: string; title: string }[];
+    candidatePages?: { url: string; title: string; snippet?: string }[];
+    mode?: 'full' | 'focused';
   }
 ): Promise<PictureItem[]> {
   const clean = String(query || '').trim();
   if (!clean) return [];
 
   const pageNum = Math.max(1, options?.page || 1);
-  const maxCount = Math.max(1, Math.min(48, limit));
+  const maxCount = Math.max(1, Math.min(80, limit));
+  const poolLimit = Math.min(96, Math.max(maxCount * 2, 44));
   const wikiLang = ['ja', 'en', 'zh', 'ko', 'es', 'fr', 'de'].includes(lang) ? lang : 'ja';
-  const results: PictureItem[] = [];
+  const pool: PictureItem[] = [];
   const seenUrls = new Set<string>(
     (options?.excludeUrls || []).map((u) => String(u || '').trim().toLowerCase()).filter(Boolean)
   );
   let seqCounter = 0;
 
+  const stripHtmlMeta = (raw: string) =>
+    String(raw || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/\s+/g, ' ')
+      .trim();
+
   const addImage = (item: PictureItem) => {
-    if (results.length >= maxCount) return;
+    if (pool.length >= poolLimit) return;
     const normImg = item.imageUrl.trim();
     const normThumb = (item.thumbnailUrl || item.imageUrl).trim();
     if (!isSafeExternalUrl(normImg) || !isSafeExternalUrl(normThumb)) return;
     const lower = normImg.toLowerCase();
-    if (
-      lower.includes('.svg') ||
-      lower.includes('.ico') ||
-      lower.includes('favicon') ||
-      lower.includes('commons-logo') ||
-      lower.includes('ambox_') ||
-      lower.includes('edit-clear')
-    ) {
+    if (isNoisyImageUrlOrLabel(normImg, item.title, item.caption)) {
       return;
     }
     if (seenUrls.has(lower)) return;
     seenUrls.add(lower);
-    results.push({
+    pool.push({
       ...item,
       imageUrl: normImg,
       thumbnailUrl: normThumb,
@@ -1370,13 +1428,13 @@ export async function fetchWebImagesForQuery(
       const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(searchTerm)}&page_size=24&page=${pageNum}&mature=false`;
       const res = await fetch(url, {
         signal: AbortSignal.timeout(3400),
-        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+        headers: { 'User-Agent': 'AxovaraKnowledgeBot/1.0 (https://github.com/axovara/app; research@axovara.local)' },
       });
       if (!res.ok) return;
       const data = await res.json();
       const items = Array.isArray(data?.results) ? data.results : [];
       for (const it of items) {
-        if (results.length >= maxCount) break;
+        if (pool.length >= poolLimit) break;
         const imageUrl = String(it.url || '').trim();
         const thumbnailUrl = String(it.thumbnail || it.url || '').trim();
         if (!imageUrl) continue;
@@ -1384,15 +1442,22 @@ export async function fetchWebImagesForQuery(
         if (typeof it.height === 'number' && it.height > 0 && it.height < 120) continue;
         const landingUrl = String(it.foreign_landing_url || imageUrl);
         const provider = String(it.source || it.provider || 'Openverse');
-        const licenseStr = it.license ? `${String(it.license).toUpperCase()}${it.license_version ? ` ${it.license_version}` : ''}` : undefined;
+        const licenseStr = it.license
+          ? `${String(it.license).toUpperCase()}${it.license_version ? ` ${it.license_version}` : ''}`
+          : undefined;
+        const tagNames = Array.isArray(it.tags)
+          ? it.tags.map((t: any) => t?.name).filter(Boolean).slice(0, 6).join(', ')
+          : '';
+        const titleClean = String(it.title || searchTerm).trim() || searchTerm;
         addImage({
           id: `pic-ov-${pageNum}-${seqCounter++}-${Date.now()}`,
-          title: String(it.title || searchTerm).trim() || searchTerm,
+          title: titleClean,
           imageUrl,
           thumbnailUrl,
-          sourceTitle: provider,
+          sourceTitle: `${titleClean} (${provider})`,
           sourceUrl: isSafeExternalUrl(landingUrl) ? landingUrl : imageUrl,
           domain: extractDomain(isSafeExternalUrl(landingUrl) ? landingUrl : imageUrl),
+          sourceDescription: tagNames || undefined,
           width: typeof it.width === 'number' ? it.width : undefined,
           height: typeof it.height === 'number' ? it.height : undefined,
           license: licenseStr,
@@ -1409,19 +1474,20 @@ export async function fetchWebImagesForQuery(
       const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=28&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&origin=*`;
       const res = await fetch(url, {
         signal: AbortSignal.timeout(3400),
-        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+        headers: { 'User-Agent': 'AxovaraKnowledgeBot/1.0 (https://github.com/axovara/app; research@axovara.local)' },
       });
       if (!res.ok) return;
       const data = await res.json();
       const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
       for (const page of pages) {
-        if (results.length >= maxCount) break;
+        if (pool.length >= poolLimit) break;
         const ii = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
         if (!ii?.url) continue;
         const mime = String(ii.mime || '').toLowerCase();
         if (!mime.startsWith('image/') || mime.includes('svg') || mime.includes('tiff')) {
           continue;
         }
+        if (typeof ii.width === 'number' && ii.width > 0 && ii.width < 120) continue;
         const imageUrl = String(ii.url);
         const thumbnailUrl = String(ii.thumburl || ii.url);
         const rawTitle = String(page.title || 'Wikimedia Image')
@@ -1434,15 +1500,22 @@ export async function fetchWebImagesForQuery(
             `https://commons.wikimedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
         );
         const licenseRaw = String(ii.extmetadata?.LicenseShortName?.value || '');
-        const license = licenseRaw.replace(/<[^>]+>/g, '').trim() || undefined;
+        const license = stripHtmlMeta(licenseRaw) || undefined;
+        const imgDesc = stripHtmlMeta(ii.extmetadata?.ImageDescription?.value || '').slice(0, 180);
+        const categories = stripHtmlMeta(ii.extmetadata?.Categories?.value || '')
+          .split('|')
+          .slice(0, 4)
+          .join(', ');
         addImage({
           id: `pic-commons-${page.pageid || seqCounter++}-${Date.now()}`,
           title: rawTitle || clean,
           imageUrl,
           thumbnailUrl,
-          sourceTitle: 'Wikimedia Commons',
+          sourceTitle: `${rawTitle || clean} - Wikimedia Commons`,
           sourceUrl: isSafeExternalUrl(descUrl) ? descUrl : 'https://commons.wikimedia.org/',
           domain: 'commons.wikimedia.org',
+          sourceDescription: [imgDesc, categories].filter(Boolean).join(' / ').slice(0, 220) || undefined,
+          caption: imgDesc || undefined,
           width: typeof ii.width === 'number' ? ii.width : undefined,
           height: typeof ii.height === 'number' ? ii.height : undefined,
           license,
@@ -1456,33 +1529,36 @@ export async function fetchWebImagesForQuery(
   const fetchWikipediaPageImages = async (searchTerm: string, wl: string) => {
     try {
       const offset = (pageNum - 1) * 10;
-      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=12&gsroffset=${offset}&prop=pageimages|info&piprop=thumbnail|original&pithumbsize=640&inprop=url&format=json&origin=*`;
+      const url = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=14&gsroffset=${offset}&prop=pageimages|info|extracts&exintro=1&explaintext=1&exchars=180&piprop=thumbnail|original&pithumbsize=640&inprop=url&format=json&origin=*`;
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(3000),
-        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+        signal: AbortSignal.timeout(3200),
+        headers: { 'User-Agent': 'AxovaraKnowledgeBot/1.0 (https://github.com/axovara/app; research@axovara.local)' },
       });
       if (!res.ok) return;
       const data = await res.json();
       const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
       for (const page of pages) {
-        if (results.length >= maxCount) break;
+        if (pool.length >= poolLimit) break;
         const orig = page?.original?.source;
         const thumb = page?.thumbnail?.source;
         const chosenFull = String(orig || thumb || '');
         const chosenThumb = String(thumb || orig || '');
         if (!chosenFull || chosenFull.toLowerCase().endsWith('.svg')) continue;
+        const pageTitle = String(page.title || clean);
         const pageUrl = String(
           page.fullurl ||
-            `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
+            `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`
         );
+        const extract = stripHtmlMeta(page.extract || '').slice(0, 180);
         addImage({
           id: `pic-wiki-${wl}-${page.pageid || seqCounter++}-${Date.now()}`,
-          title: String(page.title || clean),
+          title: pageTitle,
           imageUrl: chosenFull,
           thumbnailUrl: chosenThumb,
-          sourceTitle: `Wikipedia (${wl.toUpperCase()})`,
+          sourceTitle: `${pageTitle} - Wikipedia (${wl.toUpperCase()})`,
           sourceUrl: isSafeExternalUrl(pageUrl) ? pageUrl : `https://${wl}.wikipedia.org/`,
           domain: `${wl}.wikipedia.org`,
+          sourceDescription: extract || undefined,
           width: typeof page?.original?.width === 'number' ? page.original.width : page?.thumbnail?.width,
           height: typeof page?.original?.height === 'number' ? page.original.height : page?.thumbnail?.height,
         });
@@ -1495,59 +1571,52 @@ export async function fetchWebImagesForQuery(
   const fetchWikipediaEmbeddedImages = async (searchTerm: string, wl: string) => {
     try {
       const offset = (pageNum - 1) * 5;
-      const searchUrl = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6&gsroffset=${offset}&prop=images|info&imlimit=12&inprop=url&format=json&origin=*`;
+      const searchUrl = `https://${wl}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6&gsroffset=${offset}&prop=images|info|extracts&exintro=1&explaintext=1&exchars=160&imlimit=12&inprop=url&format=json&origin=*`;
       const res = await fetch(searchUrl, {
-        signal: AbortSignal.timeout(3000),
-        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+        signal: AbortSignal.timeout(3200),
+        headers: { 'User-Agent': 'AxovaraKnowledgeBot/1.0 (https://github.com/axovara/app; research@axovara.local)' },
       });
       if (!res.ok) return;
       const data = await res.json();
       const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
-      const fileToPage = new Map<string, { title: string; url: string }>();
+      const fileToPage = new Map<string, { title: string; url: string; extract: string }>();
       const fileNames: string[] = [];
 
       for (const page of pages) {
+        const pageTitle = String(page.title || clean);
         const pageUrl = String(
           page.fullurl ||
-            `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(String(page.title || '').replace(/ /g, '_'))}`
+            `https://${wl}.wikipedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`
         );
+        const pageExtract = stripHtmlMeta(page.extract || '').slice(0, 160);
         for (const im of Array.isArray(page.images) ? page.images : []) {
           const fname = String(im?.title || '');
           const lower = fname.toLowerCase();
-          if (
-            !fname ||
-            lower.endsWith('.svg') ||
-            lower.includes('commons-logo') ||
-            lower.includes('ambox') ||
-            lower.includes('question_book') ||
-            lower.includes('padlock') ||
-            lower.includes('speakerlink') ||
-            lower.includes('crystal_')
-          ) {
+          if (!fname || isNoisyImageUrlOrLabel(lower)) {
             continue;
           }
           if (!fileToPage.has(fname)) {
-            fileToPage.set(fname, { title: String(page.title || clean), url: pageUrl });
+            fileToPage.set(fname, { title: pageTitle, url: pageUrl, extract: pageExtract });
             fileNames.push(fname);
           }
-          if (fileNames.length >= 24) break;
+          if (fileNames.length >= 26) break;
         }
-        if (fileNames.length >= 24) break;
+        if (fileNames.length >= 26) break;
       }
 
       if (fileNames.length === 0) return;
 
       const infoUrl = `https://${wl}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(fileNames.join('|'))}&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&origin=*`;
       const infoRes = await fetch(infoUrl, {
-        signal: AbortSignal.timeout(3000),
-        headers: { 'User-Agent': 'AxovaraVisualSearch/1.0' },
+        signal: AbortSignal.timeout(3200),
+        headers: { 'User-Agent': 'AxovaraKnowledgeBot/1.0 (https://github.com/axovara/app; research@axovara.local)' },
       });
       if (!infoRes.ok) return;
       const infoData = await infoRes.json();
       const infoPages = Object.values((infoData?.query?.pages || {}) as Record<string, any>);
 
       for (const p of infoPages) {
-        if (results.length >= maxCount) break;
+        if (pool.length >= poolLimit) break;
         const ii = Array.isArray(p?.imageinfo) ? p.imageinfo[0] : null;
         if (!ii?.url) continue;
         const mime = String(ii.mime || '').toLowerCase();
@@ -1560,14 +1629,19 @@ export async function fetchWebImagesForQuery(
           .replace(/\.[a-z0-9]{2,5}$/i, '')
           .replace(/_/g, ' ')
           .trim();
+        const imgDesc = stripHtmlMeta(ii.extmetadata?.ImageDescription?.value || '').slice(0, 160);
         addImage({
           id: `pic-wikiemb-${wl}-${p.pageid || seqCounter++}-${Date.now()}`,
           title: cleanTitle || originPage?.title || clean,
           imageUrl: String(ii.url),
           thumbnailUrl: String(ii.thumburl || ii.url),
-          sourceTitle: originPage?.title || `Wikipedia (${wl.toUpperCase()})`,
+          sourceTitle: originPage?.title
+            ? `${originPage.title} - Wikipedia (${wl.toUpperCase()})`
+            : `Wikipedia (${wl.toUpperCase()})`,
           sourceUrl: originPage?.url && isSafeExternalUrl(originPage.url) ? originPage.url : `https://${wl}.wikipedia.org/`,
           domain: `${wl}.wikipedia.org`,
+          sourceDescription: originPage?.extract || imgDesc || undefined,
+          caption: imgDesc || undefined,
           width: typeof ii.width === 'number' ? ii.width : undefined,
           height: typeof ii.height === 'number' ? ii.height : undefined,
         });
@@ -1577,40 +1651,48 @@ export async function fetchWebImagesForQuery(
     }
   };
 
-  const fetchScrapedWebImages = async (searchTerm: string, seedPages: { url: string; title: string }[]) => {
+  const fetchScrapedWebImages = async (
+    searchTerm: string,
+    seedPages: { url: string; title: string; snippet?: string }[]
+  ) => {
     try {
-      const targetPages: { url: string; title: string }[] = [...seedPages];
-      if (targetPages.length < 6) {
+      const targetPages: { url: string; title: string; snippet?: string }[] = [...seedPages];
+      if (targetPages.length < 8) {
         const bingItems = await fetchBingRssItems(searchTerm, (pageNum - 1) * 10 + 1, lang);
         for (const b of bingItems) {
           if (!targetPages.some((p) => p.url === b.url)) {
-            targetPages.push({ url: b.url, title: b.title });
+            targetPages.push({ url: b.url, title: b.title, snippet: b.snippet });
           }
-          if (targetPages.length >= 8) break;
+          if (targetPages.length >= 10) break;
         }
       }
 
       const scraped = await Promise.all(
-        targetPages.slice(0, 7).map(async (pg) => {
-          const details = await fetchPageDetailsAndFigures(pg.url, 5);
-          return { pg, imageUrls: details.imageUrls };
+        targetPages.slice(0, 9).map(async (pg) => {
+          const details = await fetchPageDetailsAndFigures(pg.url, 6);
+          return { pg, details };
         })
       );
 
       for (const entry of scraped) {
-        for (const img of entry.imageUrls.slice(0, 4)) {
-          if (results.length >= maxCount) break;
-          const dom = extractDomain(entry.pg.url);
+        const resolvedPageTitle = entry.details.pageTitle || entry.pg.title || extractDomain(entry.pg.url);
+        const resolvedPageDesc = entry.details.pageDescription || entry.pg.snippet || '';
+        const dom = extractDomain(entry.pg.url);
+        for (const img of entry.details.imageUrls.slice(0, 5)) {
+          if (pool.length >= poolLimit) break;
+          const meaningfulAlt =
+            img.caption ||
+            (img.alt && img.alt !== '記事アイキャッチ・図版' && img.alt !== 'Web資料内の図版' ? img.alt : '');
           addImage({
             id: `pic-web-${seqCounter++}-${Date.now()}`,
-            title: img.alt && img.alt !== '記事アイキャッチ・図版' && img.alt !== 'Web資料内の図版'
-              ? img.alt
-              : entry.pg.title || searchTerm,
+            title: meaningfulAlt || resolvedPageTitle || searchTerm,
             imageUrl: img.imageUrl,
             thumbnailUrl: img.imageUrl,
-            sourceTitle: entry.pg.title || dom,
+            sourceTitle: resolvedPageTitle,
             sourceUrl: entry.pg.url,
             domain: dom,
+            sourceDescription: resolvedPageDesc ? resolvedPageDesc.slice(0, 220) : undefined,
+            caption: img.caption || (img.alt && img.alt !== resolvedPageTitle ? img.alt : undefined),
           });
         }
       }
@@ -1621,43 +1703,55 @@ export async function fetchWebImagesForQuery(
 
   const cleanEng = String(options?.englishQuery || '').trim();
   const hasDistinctEng = Boolean(cleanEng && cleanEng.toLowerCase() !== clean.toLowerCase());
+  const isFocused = options?.mode === 'focused';
 
   const tasks: Promise<void>[] = [
-    fetchOpenverseBatch(clean),
-    fetchWikipediaPageImages(clean, wikiLang),
-    fetchWikipediaEmbeddedImages(clean, wikiLang),
-    fetchCommonsBatch(clean),
     fetchScrapedWebImages(clean, options?.candidatePages || []),
+    fetchWikipediaPageImages(clean, wikiLang),
+    fetchCommonsBatch(hasDistinctEng ? cleanEng : clean),
   ];
 
-  if (wikiLang !== 'en' && !hasDistinctEng) {
-    tasks.push(fetchWikipediaPageImages(clean, 'en'));
-  }
-
-  if (hasDistinctEng) {
+  if (!isFocused) {
     tasks.push(
-      fetchOpenverseBatch(cleanEng),
-      fetchCommonsBatch(cleanEng),
-      fetchWikipediaPageImages(cleanEng, 'en'),
-      fetchWikipediaEmbeddedImages(cleanEng, 'en')
+      fetchWikipediaEmbeddedImages(clean, wikiLang),
+      fetchOpenverseBatch(clean)
     );
+    if (wikiLang !== 'en' && !hasDistinctEng) {
+      tasks.push(fetchWikipediaPageImages(clean, 'en'));
+    }
+    if (hasDistinctEng) {
+      tasks.push(
+        fetchWikipediaPageImages(cleanEng, 'en'),
+        fetchWikipediaEmbeddedImages(cleanEng, 'en'),
+        fetchCommonsBatch(clean),
+        fetchOpenverseBatch(cleanEng)
+      );
+    }
   }
 
   await Promise.allSettled(tasks);
 
-  if (results.length < Math.min(8, maxCount)) {
+  if (pool.length < Math.min(8, maxCount)) {
     const compact = extractCompactKeywords(clean);
     if (compact && compact.toLowerCase() !== clean.toLowerCase()) {
       await Promise.allSettled([
-        fetchOpenverseBatch(compact),
-        fetchCommonsBatch(compact),
         fetchWikipediaPageImages(compact, wikiLang),
         fetchWikipediaPageImages(compact, 'en'),
+        fetchCommonsBatch(compact),
+        fetchOpenverseBatch(compact),
       ]);
     }
   }
 
-  return results.slice(0, maxCount);
+  const ranked = pool
+    .map((item) => ({
+      item,
+      score: computeHeuristicImageRelevance(item, clean, options?.addedKeyword, options?.englishQuery),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ item, score }) => ({ ...item, relevanceScore: score }));
+
+  return ranked.slice(0, maxCount);
 }
 
 export interface DictionaryGroundingSource {
@@ -1825,5 +1919,304 @@ export async function fetchDictionaryAndEncyclopediaGrounding(
 
   await Promise.all(tasks);
   return sources.slice(0, 8);
+}
+
+/**
+ * Uses Gemini to analyze candidate hosting page titles, domains, and snippets BEFORE scraping images,
+ * selecting pages most likely to host accurate photos, diagrams, figures, and authoritative visual references.
+ */
+export async function selectRelevantVisualPagesWithGemini(params: {
+  query: string;
+  addedKeywords?: string[];
+  pages: { url: string; title: string; snippet?: string }[];
+  maxPages?: number;
+}): Promise<{ url: string; title: string; snippet?: string }[]> {
+  const uniquePages: { url: string; title: string; snippet?: string }[] = [];
+  const seen = new Set<string>();
+  for (const p of params.pages) {
+    if (!p?.url || !isSafeExternalUrl(p.url) || isGoogleSearchOrRedirectUrl(p.url)) continue;
+    const key = p.url.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniquePages.push(p);
+  }
+  const maxPages = Math.max(1, params.maxPages ?? 12);
+  if (uniquePages.length <= 2 || !hasGeminiKey()) {
+    return uniquePages.slice(0, maxPages);
+  }
+
+  const candidatesSlice = uniquePages.slice(0, 24).map((p, idx) => ({
+    idx,
+    pageTitle: String(p.title || '').slice(0, 110),
+    domain: extractDomain(p.url),
+    snippet: String(p.snippet || '').slice(0, 140),
+  }));
+
+  try {
+    const aiRes = await Promise.race([
+      generateContentWithFallback({
+        primaryModel: 'gemini-3.5-flash-lite',
+        contents: `あなたは視覚資料・画像検索のWebページ選定AIです。
+検索テーマ「${params.query}」${params.addedKeywords?.length ? `（関連タブ: ${params.addedKeywords.join(', ')}）` : ''} に合致する写真・図解・解説図・公式資料が掲載されている可能性が高いWebページを、**掲載ページ名（pageTitle）・ドメイン・概要**から分析して選んでください。
+
+除外すべきページ:
+- 同音異義語・無関係なテーマのページ
+- テキストのみの辞書ページ、ログイン必須ページ、広告・まとめスパム、無関係なECサイト
+
+候補ページ:
+${JSON.stringify(candidatesSlice)}
+
+選択したページのインデックス番号を関連性が高い順に JSON {"selectedIndices": [0, 3, ...]} で返してください（最大 ${maxPages} 件）。`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              selectedIndices: { type: Type.ARRAY, items: { type: Type.INTEGER } },
+            },
+            required: ['selectedIndices'],
+          },
+        },
+      }),
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Visual page selection timeout')), 4200)
+      ),
+    ]);
+
+    const parsed = parseJsonFromText<{ selectedIndices?: number[] }>(aiRes.text || '');
+    if (Array.isArray(parsed?.selectedIndices) && parsed.selectedIndices.length > 0) {
+      const picked: { url: string; title: string; snippet?: string }[] = [];
+      for (const idx of parsed.selectedIndices) {
+        if (typeof idx === 'number' && uniquePages[idx] && !picked.some((x) => x.url === uniquePages[idx].url)) {
+          picked.push(uniquePages[idx]);
+          if (picked.length >= maxPages) break;
+        }
+      }
+      if (picked.length > 0) return picked;
+    }
+  } catch {
+    // Fall back safely to input order
+  }
+
+  return uniquePages.slice(0, maxPages);
+}
+
+/**
+ * Uses Gemini to inspect a batch of candidate images by their hosting page title (`sourceTitle`),
+ * page description (`sourceDescription`), figure caption, and domain, filtering out unrelated
+ * images and ranking the most relevant ones with clean localized titles.
+ */
+export async function filterAndRankImagesWithGemini(params: {
+  query: string;
+  addedKeyword?: string;
+  englishQuery?: string;
+  targetLanguage: SupportedLanguageCode;
+  images: PictureItem[];
+  maxResults?: number;
+  minScore?: number;
+}): Promise<PictureItem[]> {
+  const { query, addedKeyword, englishQuery, targetLanguage, images, maxResults = 28, minScore = 50 } = params;
+  if (images.length === 0) return [];
+  if (!hasGeminiKey()) {
+    return applyGeminiImageJudgments(images, [], {
+      query,
+      addedKeyword,
+      extraMatchQuery: englishQuery,
+      minScore,
+      maxResults,
+    });
+  }
+
+  const langLabel = getTargetLanguageInstruction(targetLanguage);
+  const candidates = [...images]
+    .sort(
+      (a, b) =>
+        computeHeuristicImageRelevance(b, query, addedKeyword, englishQuery) -
+        computeHeuristicImageRelevance(a, query, addedKeyword, englishQuery)
+    )
+    .slice(0, 32);
+
+  const payload = candidates.map((img) => ({
+    id: img.id,
+    imageTitle: String(img.title || '').slice(0, 75),
+    pageTitle: String(img.sourceTitle || '').slice(0, 95),
+    pageDescription: String(img.sourceDescription || img.caption || '').slice(0, 100),
+    domain: img.domain,
+  }));
+
+  try {
+    const aiRes = await Promise.race([
+      generateContentWithFallback({
+        primaryModel: 'gemini-3.5-flash-lite',
+        contents: `あなたは高精度な画像関連性判定AIです。
+検索語「${query}」${addedKeyword ? `（絞り込みキーワード:「${addedKeyword}」）` : ''} に対して、各候補画像の**掲載ページ名（pageTitle）・ページ概要（pageDescription）・画像タイトル（imageTitle）・ドメイン**を総合分析し、本当に関連性が高い画像だけを残してください。
+
+【判定基準】
+- relevant: 主題「${query}」${addedKeyword ? `および「${addedKeyword}」の文脈` : ''}に実際に合致する写真・図解・資料画像であれば true。無関係な人物・風景・同音異義語・汎用背景・バナーや装飾、および ${langLabel}・英語以外の読めない言語ラベル付き図解（例: -jv, -hy, -Ar, -bn, -ta, -ru 等）は false または低スコア。
+- score: 関連度スコア 0〜100（90+: 掲載ページも画像も完全一致 / 70-89: 関連高い / 50-69: 関連あり / 49以下: 関連薄い・除外）
+- cleanTitle: ${langLabel} で簡潔・自然な画像タイトル（元のファイル名や "IMG_1234" 等なら分かりやすく整える、最大28文字）
+- reason: どの掲載ページのどういう画像かの簡潔な理由（${langLabel}、最大24文字）
+
+候補一覧:
+${JSON.stringify(payload)}`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              judgments: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    relevant: { type: Type.BOOLEAN },
+                    score: { type: Type.INTEGER },
+                    cleanTitle: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                  },
+                  required: ['id', 'relevant', 'score'],
+                },
+              },
+            },
+            required: ['judgments'],
+          },
+        },
+      }),
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('Image relevance filter timeout')), 9500)
+      ),
+    ]);
+
+    const parsed = parseJsonFromText<{ judgments?: GeminiImageJudgment[] }>(aiRes.text || '');
+    const judgments = Array.isArray(parsed?.judgments) ? parsed.judgments : [];
+    if (judgments.length > 0) {
+      const filtered = applyGeminiImageJudgments(candidates, judgments, {
+        query,
+        addedKeyword,
+        extraMatchQuery: englishQuery,
+        minScore,
+        maxResults,
+      });
+      if (filtered.length > 0) {
+        return filtered;
+      }
+    }
+  } catch (err: any) {
+    console.warn('[FilterImages] Gemini filter fallback:', err?.message);
+  }
+
+  return applyGeminiImageJudgments(images, [], {
+    query,
+    addedKeyword,
+    extraMatchQuery: englishQuery,
+    minScore,
+    maxResults,
+  });
+}
+
+/**
+ * Analyzes a pooled set of candidate images across the base topic and all "+1 keyword" tabs
+ * using Gemini (inspecting hosting page title, description, caption, and image title),
+ * removing off-topic clutter and classifying each relevant image into the matching tabs.
+ */
+export async function classifyPicturePoolAcrossTabsWithGemini(params: {
+  baseQuery: string;
+  englishBaseQuery?: string;
+  tabs: { id: string; addedKeyword: string; query: string }[];
+  poolImages: PictureItem[];
+  targetLanguage: SupportedLanguageCode;
+}): Promise<GeminiImageJudgment[]> {
+  const { baseQuery, englishBaseQuery, tabs, poolImages, targetLanguage } = params;
+  if (poolImages.length === 0 || !hasGeminiKey()) return [];
+
+  const langLabel = getTargetLanguageInstruction(targetLanguage);
+  const tabSummary = tabs.map((t) => ({
+    tabId: t.id,
+    meaning: t.addedKeyword ? `${baseQuery} + ${t.addedKeyword}` : `${baseQuery}（総合・代表）`,
+  }));
+
+  // Pre-sort pool by bilingual heuristic relevance and inspect up to 72 candidates in 3 fast parallel chunks of 24
+  const rankedPool = [...poolImages]
+    .sort(
+      (a, b) =>
+        computeHeuristicImageRelevance(b, baseQuery, undefined, englishBaseQuery) -
+        computeHeuristicImageRelevance(a, baseQuery, undefined, englishBaseQuery)
+    )
+    .slice(0, 72);
+
+  const chunks: PictureItem[][] = [];
+  for (let i = 0; i < rankedPool.length; i += 24) {
+    chunks.push(rankedPool.slice(i, i + 24));
+  }
+
+  const chunkResults = await Promise.all(
+    chunks.map(async (chunk, chunkIdx) => {
+      const payload = chunk.map((img) => ({
+        id: img.id,
+        imageTitle: String(img.title || '').slice(0, 70),
+        pageTitle: String(img.sourceTitle || '').slice(0, 90),
+        pageDescription: String(img.sourceDescription || img.caption || '').slice(0, 95),
+        domain: img.domain,
+      }));
+
+      try {
+        const aiRes = await Promise.race([
+          generateContentWithFallback({
+            primaryModel: 'gemini-3.5-flash-lite',
+            contents: `あなたは画像キュレーション＆分類AIです。
+基本検索テーマ「${baseQuery}」${englishBaseQuery ? `（英語: ${englishBaseQuery}）` : ''} および以下の分類タブ一覧に対し、候補画像の**掲載ページ名（pageTitle）・概要（pageDescription）・画像タイトル（imageTitle）・ドメイン**を分析して、無関係な画像を除外し、適切なタブへ分類してください。
+
+【タブ一覧】:
+${JSON.stringify(tabSummary)}
+
+【ルール】:
+1. 主題「${baseQuery}」と無関係な画像（同音異義語、無関係な人物・食べ物・記事サムネ、汎用素材アイコン等）、および ${langLabel}・英語以外の読めない他言語ラベル付き図解（-jv, -hy, -Ar, -bn, -ta, -ru 等）は relevant: false, score: 0-35 とする。
+2. relevant: true の画像は assignedTabIds に合致する tabId を1つ以上指定（基本タブ "tab-base" に加えて、意味が合うサブタブ "tab-1" 等を含める）。
+3. cleanTitle: ${langLabel} で自然なタイトル（最大26文字）。
+4. reason: 掲載ページ内容に基づく簡潔な根拠（${langLabel}、最大22文字）。
+
+候補画像:
+${JSON.stringify(payload)}`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  judgments: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING },
+                        relevant: { type: Type.BOOLEAN },
+                        score: { type: Type.INTEGER },
+                        assignedTabIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        cleanTitle: { type: Type.STRING },
+                        reason: { type: Type.STRING },
+                      },
+                      required: ['id', 'relevant', 'score', 'assignedTabIds'],
+                    },
+                  },
+                },
+                required: ['judgments'],
+              },
+            },
+          }),
+          new Promise<never>((_resolve, reject) =>
+            setTimeout(() => reject(new Error(`Picture pool classification timeout (chunk ${chunkIdx})`)), 12000)
+          ),
+        ]);
+
+        const parsed = parseJsonFromText<{ judgments?: GeminiImageJudgment[] }>(aiRes.text || '');
+        return Array.isArray(parsed?.judgments) ? parsed.judgments : [];
+      } catch (err: any) {
+        console.warn(`[ClassifyPictures] Chunk ${chunkIdx} fallback:`, err?.message);
+        return [] as GeminiImageJudgment[];
+      }
+    })
+  );
+
+  return chunkResults.flat();
 }
 
